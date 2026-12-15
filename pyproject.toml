@@ -1,0 +1,26 @@
+[project]
+name = "resume-revision"
+version = "0.1.0"
+description = "Resume Revision & Mock Deep Dive — Stage 1 pipeline (Phase 1 reader + Phase 2 grading panel)"
+requires-python = ">=3.11"
+dependencies = [
+    "google-genai>=3.9.0",
+    "pydantic>=2.14.4",
+    "pymupdf>=2.2",
+    "python-dotenv>=1.2.4",
+]
+
+[project.scripts]
+resume-revision = "resume_revision.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

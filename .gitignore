@@ -221,3 +221,32 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---- Project-specific ----
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+build/
+dist/
+
+# Run outputs (may contain resume content)
+outputs/
+
+# Test data: regenerate with samples/make_samples.py / samples/fetch_external.py
+samples/*.pdf
+samples/*.txt
+
+# Real resumes: keep them out of git
+private/
+*.private.pdf
+
+# Downloaded third-party sample resumes (re-download with samples/fetch_external.py)
+samples/external/
