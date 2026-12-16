@@ -10,9 +10,6 @@ uv sync                                   # create .venv and install deps
 uv run python samples/make_samples.py     # (re)generate dummy sample PDFs
 uv run pytest -q                          # offline tests, no API key needed
 
-# offline demo, no key / no quota:
-uv run resume-revision run samples/sample_resume.pdf --mock --vision
-
 # real models: copy .env.example to .env and set GEMINI_API_KEY, then
 uv run resume-revision read  samples/sample_resume.pdf -o outputs/p1.json
 uv run resume-revision grade outputs/p1.json --jd samples/sample_jd.txt -o outputs/p2.json
