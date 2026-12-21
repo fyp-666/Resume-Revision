@@ -16,4 +16,5 @@ uv run resume-revision grade outputs/p1.json --jd samples/sample_jd.txt -o outpu
 uv run resume-revision run   samples/two_column.pdf --vision
 ```
 
+Outputs are named by an anonymous `resume_id` (hash of the PDF), never by the PDF's file name; the terminal log shows which file maps to which ID.
 `.env` and `outputs/` are git-ignored. Never commit a real resume or an API key.

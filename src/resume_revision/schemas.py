@@ -64,7 +64,10 @@ class Bullet(BaseModel):
 
 
 class ReaderReport(BaseModel):
-    source_file: str
+    resume_id: str = Field(
+        description="Anonymous ID ('resume_' + first 12 hex chars of the PDF's SHA-256). "
+        "The original file name may contain the candidate's name, so it is never stored."
+    )
     page_count: int
     links: list[LinkInfo]
     ats: AtsCheck
@@ -163,6 +166,7 @@ class DroppedFact(BaseModel):
 
 
 class GradingReport(BaseModel):
+    resume_id: str
     panel: list[str]
     routing_rule: str
     panel_complete: bool
@@ -171,3 +175,145 @@ class GradingReport(BaseModel):
     dropped_facts: list[DroppedFact] = Field(default_factory=list)
     timing: PanelTiming
     jd_provided: bool
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 — Rewrite & Fact Gate  [C5]
+# ---------------------------------------------------------------------------
+
+
+class Usage(BaseModel):
+    """Token usage of one LLM call (filled by llm_client when the caller asks for it)."""
+
+    prompt_tokens: int | None = None
+    cached_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+class RewriteItem(BaseModel):
+    bullet_id: str
+    rewritten: str
+    facts_used: list[str] = Field(default_factory=list, description="Facts copied from FACTS or the original bullet")
+    placeholders: list[str] = Field(default_factory=list, description="[ADD: ...] placeholders used, verbatim")
+
+
+class LlmRewriteResponse(BaseModel):
+    """Shape the rewriter must return (one batch call)."""
+
+    items: list[RewriteItem]
+
+
+ScopeIssueType = Literal[
+    "verb_upgrade", "ownership_inflation", "scale_inflation", "invented_outcome",
+    "misattributed_fact", "new_tool", "meaning_change",
+]
+
+
+class ScopeIssue(BaseModel):
+    type: ScopeIssueType
+    original_span: str | None = None
+    rewritten_span: str
+    explanation: str
+
+
+class JudgeItem(BaseModel):
+    bullet_id: str
+    verdict: Literal["pass", "fail"]
+    issues: list[ScopeIssue] = Field(default_factory=list)
+
+
+class LlmJudgeResponse(BaseModel):
+    """Shape the independent Layer B judge must return (one batch call)."""
+
+    items: list[JudgeItem]
+
+
+ViolationKind = Literal[
+    "unknown_number", "unknown_tool", "unknown_date", "bad_placeholder",
+    "pii_placeholder_added", "missing_output", "empty_rewrite",
+    "scope_inflation",
+]
+
+
+class Violation(BaseModel):
+    layer: Literal["A", "B"]
+    kind: ViolationKind
+    span: str | None = None
+    detail: str = Field(description="Shown to the user and passed verbatim to the retry prompt")
+    scope_type: ScopeIssueType | None = None
+
+
+class Attempt(BaseModel):
+    n: Literal[1, 2]
+    rewritten: str | None
+    layer_a_passed: bool
+    layer_b_passed: bool | None = Field(None, description="None = not sent to Layer B")
+    violations: list[Violation] = Field(default_factory=list)
+    adopted: bool = False
+
+
+class Placeholder(BaseModel):
+    token: str
+    hint: str
+
+
+BulletStatus = Literal["accepted", "accepted_after_retry", "fallback_original", "not_finished"]
+
+
+class BulletRewrite(BaseModel):
+    bullet_id: str
+    original: str
+    final: str
+    status: BulletStatus
+    fallback_reason: Literal["failed_twice"] | None = None
+    placeholders: list[Placeholder] = Field(default_factory=list, description="Gaps for the user to fill in")
+    attempts: list[Attempt] = Field(default_factory=list)
+
+
+CallPurpose = Literal["rewrite", "judge", "retry", "rejudge"]
+
+
+class CallRecord(BaseModel):
+    purpose: CallPurpose
+    model: str
+    ok: bool
+    error: str | None = None
+    duration_s: float
+    prompt_tokens: int | None = None
+    cached_tokens: int | None = None
+    output_tokens: int | None = None
+    shared_prefix_chars: int | None = Field(
+        None, description="Common prefix with the previous prompt of the same family (retry↔rewrite, rejudge↔judge)"
+    )
+
+
+class RewriteStats(BaseModel):
+    to_rewrite: int = 0
+    accepted: int = 0
+    accepted_after_retry: int = 0
+    fallback_original: int = 0
+    not_finished: int = 0
+    layer_a_blocks: int = 0
+    layer_b_blocks: int = 0
+    placeholders: int = 0
+
+
+class RewriteError(BaseModel):
+    failed_step: Literal["rewrite", "judge", "retry", "rejudge", "layer_a"]
+    model: str | None
+    error: str
+    bullet_ids: list[str] = Field(description="Bullets left unfinished because of this failure")
+    hint: str
+
+
+class RewriteReport(BaseModel):
+    resume_id: str
+    rewriter_model: str
+    judge_model: str
+    jd_provided: bool
+    completed: bool = True
+    failure: RewriteError | None = None
+    bullets: list[BulletRewrite]
+    skipped: list[str] = Field(default_factory=list, description="bullet_ids not rewritten (strong or ungraded)")
+    stats: RewriteStats
+    calls: list[CallRecord] = Field(default_factory=list)

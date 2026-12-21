@@ -49,3 +49,17 @@ def test_vision_masks_and_degrades(samples, tmp_path):
     assert failed.layout.status == "failed" and "TimeoutError" in failed.layout.reason
     assert failed.bullets  # text pipeline unaffected by a vision failure
     json.loads(failed.model_dump_json())
+
+
+def test_outputs_use_anonymous_id_not_file_name(samples, tmp_path):
+    import shutil
+
+    named = tmp_path / "Jane_Doe_Resume.pdf"
+    shutil.copy(samples / "sample_resume.pdf", named)
+    r = read_resume(named, vision=True, client=MockClient(), out_dir=tmp_path / "masked")
+    other = read_resume(samples / "sample_resume.pdf")
+    assert r.resume_id.startswith("resume_") and len(r.resume_id) == 19
+    assert r.resume_id == other.resume_id  # same bytes → same ID, whatever the file is called
+    dump = r.model_dump_json().lower()
+    assert "jane" not in dump and "doe" not in dump
+    assert all("jane" not in p.lower() and r.resume_id in p for p in r.layout.masked_image_paths)

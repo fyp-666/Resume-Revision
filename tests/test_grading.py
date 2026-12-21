@@ -99,3 +99,9 @@ def test_spelled_out_quantities_are_metrics():
     facts, dropped = ground_facts([VerifiedFacts(metrics=["ten schools", "twice a week", "twelve teams", "great results"])], text)
     assert facts.metrics == ["ten schools", "twice a week"]
     assert {d.value for d in dropped} == {"twelve teams", "great results"}
+
+
+def test_ground_facts_uses_shared_number_normalization():
+    facts, dropped = ground_facts([VerifiedFacts(metrics=["1k records migrated", "35% cut"])],
+                                  "Migrated 1,000 records across ten schools")
+    assert facts.metrics == ["1k records migrated"] and [d.value for d in dropped] == ["35% cut"]

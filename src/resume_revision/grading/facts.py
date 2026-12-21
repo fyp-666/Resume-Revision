@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import re
 
+from ..rewrite.normalize import extract_quantities
 from ..schemas import DroppedFact, VerifiedFacts
 
-_NUM = re.compile(r"\d+(?:[.,]\d+)*")
 # Spelled-out quantities count as metrics too ("ten schools", "twice a week", "six months early").
 _NUM_WORDS = re.compile(
     r"\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|fifty|"
@@ -25,7 +25,9 @@ def _norm(s: str) -> str:
 
 
 def _numbers(s: str) -> set[str]:
-    return {n.replace(",", "") for n in _NUM.findall(s)}
+    """Numbers as canonical values, shared with the Phase 3 fact gate: "1,000" == "1k" == "one thousand"."""
+    vals = {v for q in extract_quantities(s) for v in (q.low, q.high)}
+    return {format(v.normalize(), "f") for v in vals}
 
 
 def _dedupe(values: list[str]) -> list[str]:

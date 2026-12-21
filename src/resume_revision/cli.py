@@ -2,7 +2,8 @@
 
     uv run resume-revision read  samples/sample_resume.pdf [--vision] [-o outputs/p1.json]
     uv run resume-revision grade outputs/p1.json [--jd jd.txt] [--mock] [-o outputs/p2.json]
-    uv run resume-revision run   samples/sample_resume.pdf [--jd jd.txt] [--vision] [--mock]
+    uv run resume-revision run   samples/sample_resume.pdf [--jd jd.txt] [--vision] [--mock] [--rewrite]
+    uv run resume-revision rewrite outputs/p2.json [--jd jd.txt] [--mock [--plant SCENARIO]] [-o outputs/p3.json]
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import sys
 from pathlib import Path
 
 from .config import load_settings
-from .schemas import ReaderReport
+from .schemas import GradingReport, ReaderReport
 
 
 def _client(mock: bool, delay: float = 0.0, strict: bool = False):
@@ -65,8 +66,36 @@ def _grade(report: ReaderReport, args, settings):
     return grade_resume(report, members, jd)
 
 
+def _rewrite(grading: GradingReport, args, settings, out: str) -> int:
+    """Phase 3. Writes <out> + .md when complete, or .partial.json/.md (and exits 1) when a step failed."""
+    from .rewrite import ModelRole, rewrite_resume
+    from .rewrite.report import output_paths, render_markdown, summary_table
+
+    jd = Path(args.jd).read_text(encoding="utf-8") if args.jd else None
+    if args.mock:
+        from .rewrite.mock import MockRewriteClient
+
+        c = MockRewriteClient(plant=getattr(args, "plant", None))
+        roles = ModelRole("mock-rewriter", c), ModelRole("mock-judge", c)
+    else:
+        c = _client(False)
+        roles = ModelRole(settings.rewriter_model, c), ModelRole(settings.judge_model, c)
+    report = rewrite_resume(grading, *roles, jd=jd)
+    json_path, md_path = output_paths(out, report.completed)
+    _emit(report, str(json_path))
+    md_path.write_text(render_markdown(report), encoding="utf-8")
+    print(f"wrote {md_path}", file=sys.stderr)
+    print(summary_table(report), file=sys.stderr)
+    if not report.completed:
+        f = report.failure
+        logging.error("Phase 3 INCOMPLETE: stopped at step '%s' (%s): %s. Partial report: %s. %s",
+                      f.failed_step, f.model or "local Layer A", f.error, md_path, f.hint)
+        return 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="resume-revision", description="Resume Revision — Phase 1 + 2")
+    ap = argparse.ArgumentParser(prog="resume-revision", description="Resume Revision — Phases 1-3")
     ap.add_argument("-v", "--verbose", action="store_true", help="debug logs")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -92,9 +121,18 @@ def main(argv: list[str] | None = None) -> int:
     grade_opts(p_grade)
     p_grade.add_argument("-o", "--out")
 
-    p_run = sub.add_parser("run", help="Phase 1 + 2 end to end")
+    p_rw = sub.add_parser("rewrite", help="Phase 3: Phase-2 JSON → rewrites checked by Layer A + Layer B")
+    p_rw.add_argument("report", help="Phase 2 JSON file")
+    p_rw.add_argument("--jd", help="optional job description .txt")
+    p_rw.add_argument("--mock", action="store_true", help="offline mock rewriter/judge (no API key, no quota)")
+    p_rw.add_argument("--plant", choices=["fake_metric", "scope", "format", "fix_on_retry", "judge_down"],
+                      help="with --mock: script a demo scenario on the first bullet")
+    p_rw.add_argument("-o", "--out", help="output JSON (default outputs/<resume_id>.phase3.json)")
+
+    p_run = sub.add_parser("run", help="Phase 1 + 2 (+ 3 with --rewrite) end to end")
     read_opts(p_run)
     grade_opts(p_run)
+    p_run.add_argument("--rewrite", action="store_true", help="also run Phase 3")
     p_run.add_argument("-o", "--out-dir", default="outputs")
 
     args = ap.parse_args(argv)
@@ -110,11 +148,19 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "grade":
             report = ReaderReport.model_validate_json(Path(args.report).read_text(encoding="utf-8"))
             _emit(_grade(report, args, settings), args.out)
+        elif args.cmd == "rewrite":
+            if args.plant and not args.mock:
+                raise ValueError("--plant only works with --mock")
+            grading = GradingReport.model_validate_json(Path(args.report).read_text(encoding="utf-8"))
+            return _rewrite(grading, args, settings, args.out or f"outputs/{grading.resume_id}.phase3.json")
         else:
             report = _read(args, settings)
-            stem = Path(args.pdf).stem
-            _emit(report, f"{args.out_dir}/{stem}.phase1.json")
-            _emit(_grade(report, args, settings), f"{args.out_dir}/{stem}.phase2.json")
+            # Output files are named by the anonymous ID, never by the (possibly named) PDF file.
+            _emit(report, f"{args.out_dir}/{report.resume_id}.phase1.json")
+            grading = _grade(report, args, settings)
+            _emit(grading, f"{args.out_dir}/{report.resume_id}.phase2.json")
+            if args.rewrite:
+                return _rewrite(grading, args, settings, f"{args.out_dir}/{report.resume_id}.phase3.json")
     except (ValueError, RuntimeError, FileNotFoundError) as e:
         logging.error("%s", e)
         return 1

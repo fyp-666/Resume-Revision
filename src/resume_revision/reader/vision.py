@@ -36,6 +36,7 @@ def render_masked_pages(
     out_dir: Path | None,
     mask_header: float = 0.0,
     zoom: float = 1.5,
+    file_stem: str = "resume",
 ) -> tuple[list[bytes], list[str]]:
     doc = pymupdf.open(pdf_path)
     images: list[bytes] = []
@@ -57,7 +58,7 @@ def render_masked_pages(
             images.append(png)
             if out_dir:
                 out_dir.mkdir(parents=True, exist_ok=True)
-                p = out_dir / f"{pdf_path.stem}_masked_p{page.number + 1}.png"
+                p = out_dir / f"{file_stem}_masked_p{page.number + 1}.png"
                 p.write_bytes(png)
                 saved.append(str(p))
     finally:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from pathlib import Path
 
@@ -17,6 +18,11 @@ from .vision import render_masked_pages, review_layout
 log = logging.getLogger(__name__)
 
 
+def anonymous_id(pdf_path: Path) -> str:
+    """Same file → same ID, so reruns overwrite instead of piling up; no name leaks into outputs."""
+    return "resume_" + hashlib.sha256(pdf_path.read_bytes()).hexdigest()[:12]
+
+
 def read_resume(
     pdf_path: str | Path,
     *,
@@ -27,6 +33,9 @@ def read_resume(
     mask_header: float = 0.0,
 ) -> ReaderReport:
     pdf_path = Path(pdf_path)
+    resume_id = anonymous_id(pdf_path)
+    # The only place the real file name appears: the local terminal, so you can match ID ↔ file.
+    log.info("%s → %s", pdf_path.name, resume_id)
     doc = pymupdf.open(pdf_path)
     try:
         # Step 1 — local deterministic checks on the RAW pdf (links before stripping!)
@@ -38,7 +47,7 @@ def read_resume(
     finally:
         doc.close()
     ats = ats_check(pages, links)
-    log.info("read %s: %d pages, %d links, ats=%s", pdf_path.name, page_count, len(links), ats.status)
+    log.info("read %s: %d pages, %d links, ats=%s", resume_id, page_count, len(links), ats.status)
 
     # Step 2 — scrub PII from text. The name is guessed once (page-1 header +
     # metadata) and removed from every page.
@@ -70,14 +79,14 @@ def read_resume(
             reason="image-only PDF: PII cannot be located for masking; use --mask-header or a dummy header",
         )
         if mask_header > 0:
-            imgs, saved = render_masked_pages(pdf_path, [], Path(out_dir) if out_dir else None, mask_header)
+            imgs, saved = render_masked_pages(pdf_path, [], Path(out_dir) if out_dir else None, mask_header, file_stem=resume_id)
             layout = review_layout(client, vision_model, imgs, saved)
     else:
-        imgs, saved = render_masked_pages(pdf_path, found, Path(out_dir) if out_dir else None, mask_header)
+        imgs, saved = render_masked_pages(pdf_path, found, Path(out_dir) if out_dir else None, mask_header, file_stem=resume_id)
         layout = review_layout(client, vision_model, imgs, saved)
 
     return ReaderReport(
-        source_file=pdf_path.name,
+        resume_id=resume_id,
         page_count=page_count,
         links=links,
         ats=ats,

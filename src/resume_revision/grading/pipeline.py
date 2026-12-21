@@ -20,7 +20,7 @@ def grade_resume(report: ReaderReport, members: list[PanelMember], jd: str | Non
             else "no bullet points were detected under Experience/Projects/Leadership "
             "(paragraph-style or sidebar resume?)"
         )
-        raise ValueError(f"Nothing to grade in {report.source_file}: {hint}.")
+        raise ValueError(f"Nothing to grade in {report.resume_id}: {hint}.")
     panel = [m.model for m in members]
     prompt = build_prompt(report.bullets, report.scrubbed_text, jd)
     result = run_panel(members, prompt)
@@ -31,6 +31,7 @@ def grade_resume(report: ReaderReport, members: list[PanelMember], jd: str | Non
     bullets = aggregate(report.bullets, result.responses, panel)
     facts, dropped = ground_facts([r.facts for r in result.responses.values()], report.scrubbed_text)
     return GradingReport(
+        resume_id=report.resume_id,
         panel=panel,
         routing_rule=ROUTING_RULE,
         panel_complete=len(result.responses) == len(members),

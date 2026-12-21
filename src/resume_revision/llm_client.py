@@ -17,6 +17,8 @@ from typing import Protocol, TypeVar
 from dotenv import load_dotenv
 from pydantic import BaseModel
 
+from .schemas import Usage
+
 T = TypeVar("T", bound=BaseModel)
 RETRY_CODES = {500, 503, 504}  # transient "high demand" / timeouts; 429 = quota, retrying will not help
 RETRY_DELAYS_S = (2, 6)
@@ -25,7 +27,10 @@ _FENCE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", re.IGNORECASE)
 
 
 class LLMClient(Protocol):
-    def generate_json(self, model: str, prompt: str, schema: type[T], images: list[bytes] | None = None) -> T: ...
+    def generate_json(
+        self, model: str, prompt: str, schema: type[T], images: list[bytes] | None = None,
+        usage: list[Usage] | None = None,
+    ) -> T: ...
 
 
 class GeminiClient:
@@ -41,7 +46,11 @@ class GeminiClient:
         self._types, self._errors = types, errors
         self._client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=timeout_ms))
 
-    def generate_json(self, model: str, prompt: str, schema: type[T], images: list[bytes] | None = None) -> T:
+    def generate_json(
+        self, model: str, prompt: str, schema: type[T], images: list[bytes] | None = None,
+        usage: list[Usage] | None = None,
+    ) -> T:
+        """`usage`, when given, receives this call's token counts (incl. implicitly cached prompt tokens)."""
         t = self._types
         parts = [t.Part.from_bytes(data=img, mime_type="image/png") for img in images or []]
         config = t.GenerateContentConfig(
@@ -56,4 +65,11 @@ class GeminiClient:
                     raise
                 log.warning("%s returned %s, retry %d in %ss", model, e.code, attempt + 1, RETRY_DELAYS_S[attempt])
                 time.sleep(RETRY_DELAYS_S[attempt])
+        if usage is not None:
+            um = getattr(resp, "usage_metadata", None)
+            usage.append(Usage(
+                prompt_tokens=getattr(um, "prompt_token_count", None),
+                cached_tokens=getattr(um, "cached_content_token_count", None) or 0,
+                output_tokens=getattr(um, "candidates_token_count", None),
+            ))
         return schema.model_validate_json(_FENCE.sub("", resp.text or ""))
