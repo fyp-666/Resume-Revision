@@ -205,7 +205,7 @@ class LlmRewriteResponse(BaseModel):
 
 ScopeIssueType = Literal[
     "verb_upgrade", "ownership_inflation", "scale_inflation", "invented_outcome",
-    "misattributed_fact", "new_tool", "meaning_change",
+    "misattributed_fact", "new_tool", "meaning_change", "placeholder_misuse",
 ]
 
 

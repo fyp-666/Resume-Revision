@@ -259,6 +259,16 @@ def test_retry_prompt_mentions_weak_rubric_items_and_facts():
     assert "[ADD:" in p and "quantified" in p
 
 
+def test_judge_prompt_owns_placeholder_rules():
+    _, _, c = run([rw(**GOOD)], [jd(b1="pass", b2="pass", b3="pass")])
+    j = c.prompts(JG)[0].split("<<<PAIRS")[0]
+    assert "placeholder_misuse" in j and "[ADD: revenue source]" in j
+    assert "specific detail" in j.lower()
+    assert "presented findings to supervisor" in j  # professional wording for the same work is not inflation  # placeholders may ask for a number OR a specific detail
+    r = c.prompts(RW)[0].split("<<<FACTS")[0]
+    assert "SPECIFIC DETAIL" in r and "NUMBER" in r
+
+
 # P14 / CLI (mock): normal run writes json + md; judge_down writes only partial files, exit != 0
 @pytest.mark.parametrize("plant,ok", [("format", True), ("fake_metric", True), ("scope", True),
                                        ("fix_on_retry", True), ("judge_down", False)])

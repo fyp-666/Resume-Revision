@@ -40,8 +40,9 @@ CASES = [
      None, None),
     ("A14", FEEDBACK, "Delivered constructive feedback to students, improving scores by [ADD: 30%]",
      "bad_placeholder", None),
+    # A15/A25/A26: whether a placeholder is sensible (asks for a number, one per bullet) is Layer B's call now
     ("A15", FEEDBACK, "Delivered feedback to [ADD: number of students] students, raising scores by [ADD: %]",
-     "bad_placeholder", None),
+     None, None),
     ("A16", FEEDBACK, "Delivered constructive feedback to students alongside [NAME]", "pii_placeholder_added", None),
     ("A17", "Managed a $1,200,000 budget in Excel", "Managed a $1.2M budget in Excel", None, None),
     ("A18", "Performed daily balancing, accounts payables, and outstanding receivables utilizing SilverLake "
@@ -52,9 +53,11 @@ CASES = [
     ("A22", QB, "   ", "empty_rewrite", None),
     ("A23", QB, "Processed checks and deposits for three clients in QuickBooks", "unknown_number", "three"),
     ("A25", FEEDBACK, "Delivered constructive feedback to students, improving [ADD: student performance]",
-     "bad_placeholder", None),
+     None, None),
     ("A26", "Analyzed the city's data on business vacancies", "Analyzed city vacancy data and delivered "
-     "[ADD: final report]", "bad_placeholder", None),
+     "[ADD: final report]", None, None),
+    ("A30", "Participate in monthly meetings with executive board to discuss revenue sources",
+     "Attended monthly executive board meetings to discuss [ADD: revenue source]", None, None),
     ("A27", "Proactively conducted thorough invoice checks for clients",
      "Checked [ADD: number of invoices] client invoices for errors", None, None),
     ("A28", "Reconciled vendor accounts", "Reconciled [ADD: $ value of] vendor accounts", None, None),

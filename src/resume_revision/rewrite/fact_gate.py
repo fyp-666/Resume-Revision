@@ -22,13 +22,6 @@ _DATE_SPAN = re.compile(
     r"(?<![$\d,.])(?:19|20)\d{2}\b(?![%\d,])|\bq[1-4]\b|\bfy\s?\d{2,4}\b",
     re.IGNORECASE,
 )
-# A placeholder may only ask for a NUMBER (spec §3.5): its hint must name a measurable quantity.
-_QUANTITY_HINT = re.compile(
-    r"%|\$|#|\bpercent|\bnumber\b|\bcount\b|\bamount\b|\bhow many\b|\bsize\b|\bvolume\b|\btotal\b|"
-    r"\b(?:hours?|days?|weeks?|months?|years?|minutes?|seconds?|ms|time|score|rate)\b|\bdollars?\b|\brevenue\b|\bbudget\b|"
-    r"\bfold\b|\bx\b",
-    re.IGNORECASE,
-)
 _DATE_KEY = re.compile(r"(?:19|20)\d{2}|q[1-4]|fy\s?\d{2,4}", re.IGNORECASE)
 _ALNUM = re.compile(r"\b[A-Za-z]+\d[A-Za-z0-9]*\b")  # S3, EC2, B2B: names, not quantities
 _TOKEN = re.compile(r"(?<![\w.])[A-Za-z][A-Za-z0-9+#&]*(?:[.\-'][A-Za-z0-9+#]+)*")
@@ -124,7 +117,8 @@ def check_rewrite(original: str, rewritten: str, facts: VerifiedFacts) -> GateRe
         res.violations.append(_v("empty_rewrite", "The rewrite is empty or identical to the original bullet."))
         return res
 
-    # 1. placeholders (spec §3.5)
+    # 1. placeholders (spec §3.5): Layer A only recognizes them and blocks a number hidden inside one.
+    #    Whether a placeholder is sensible (asks for a number, fits the original, one per bullet) is Layer B's call.
     valid: list[Placeholder] = []
     for m in _BRACKET.finditer(rewritten):
         token, inner = m.group(0), m.group(1).strip()
@@ -133,11 +127,6 @@ def check_rewrite(original: str, rewritten: str, facts: VerifiedFacts) -> GateRe
             if not hint or re.search(r"\d", hint):
                 res.violations.append(_v("bad_placeholder", f"Placeholder '{token}' must describe the missing "
                                          "value in words and contain no number, e.g. [ADD: % time saved].", token))
-            elif not _QUANTITY_HINT.search(hint):
-                res.violations.append(_v("bad_placeholder", f"Placeholder '{token}' does not ask for a number. "
-                                         "Placeholders are only for a missing measurable quantity (e.g. "
-                                         "[ADD: % time saved], [ADD: number of clients]); do not use them for "
-                                         "vague outcomes. If no number fits, write the bullet without one.", token))
             else:
                 valid.append(Placeholder(token=token, hint=hint))
         elif _PII.fullmatch(inner):
@@ -147,9 +136,6 @@ def check_rewrite(original: str, rewritten: str, facts: VerifiedFacts) -> GateRe
         else:
             res.violations.append(_v("bad_placeholder", f"'{token}' is not an allowed placeholder. The only allowed "
                                      "form is [ADD: <what to fill in, no numbers>].", token))
-    if len(valid) > 1:
-        res.violations.append(_v("bad_placeholder", f"Use at most one [ADD: ...] placeholder per bullet "
-                                 f"(found {len(valid)}).", valid[1].token))
     res.placeholders = valid
     body = _blank(rewritten, _BRACKET)
     orig_body = _blank(original, _BRACKET)

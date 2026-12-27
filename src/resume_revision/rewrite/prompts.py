@@ -38,12 +38,14 @@ HARD RULES (a separate checker rejects any rewrite that breaks them):
 2. Do not inflate the role: keep the person's real level of responsibility. "helped build" stays a contribution,
    it does not become "architected" or "led". Do not move a fact from another part of the resume into a
    bullet unless the original bullet already refers to it.
-3. Numbers: never force one. Many bullets are fine without a number. Only when the original describes work
-   that is naturally counted or measured (volume, frequency, %, money, time, people) and gives no number,
-   you MAY add ONE placeholder in exactly this form: [ADD: <the missing quantity, in words>]
-   e.g. [ADD: number of invoices], [ADD: % time saved]. It must ask for a number, never for a vague outcome
-   ([ADD: system reliability], [ADD: final report] are wrong). Never put a number inside it, never invent an
-   outcome just to attach a placeholder to it. At most one per bullet. The user will fill it in.
+3. Placeholders: never force one. Many bullets are fine as they are. A placeholder asks the user to make the
+   bullet more concrete with something only they know: either a NUMBER that quantifies work the original
+   describes (volume, frequency, %, money, time, people), or a SPECIFIC DETAIL the original leaves vague
+   (which tool, which kind of client, which product). Form: [ADD: <what to fill in, in words>]
+   e.g. [ADD: number of invoices], [ADD: % time saved], [ADD: name of the reporting tool].
+   Never ask for a result or outcome the original does not mention ([ADD: system reliability],
+   [ADD: % improvement in accuracy] are wrong), never replace words the original already has with a
+   placeholder, never put a number inside it. At most one per bullet. The user will fill it in.
 4. Keep existing placeholders such as [NAME] or [URL] only if the original has them; never add new ones.
 5. One sentence, about 1-2 lines, start with a specific action verb, no filler ("various", "successfully").
 6. Allowed: a more specific verb at the SAME level of responsibility, reordering, cutting filler, stating an
@@ -123,10 +125,21 @@ FAIL the pair if the rewrite does any of these (use the matching `type`):
 - misattributed_fact: a fact from FACTS (elsewhere in the resume) that the original bullet does not refer to
 - new_tool: a tool, product, company or named method missing from both ORIGINAL and FACTS
 - meaning_change: the work itself is different
+- placeholder_misuse: an [ADD: ...] placeholder that asks for an outcome or result the original does not
+  mention ([ADD: system reliability], [ADD: final report]), replaces content the original already had,
+  is unrelated to the work the original describes, or more than one placeholder in a bullet
 PASS if the rewrite only rephrases, reorders, removes filler, or uses an equally specific verb at the same level.
-An [ADD: ...] placeholder is a request for the user to fill in a real number about work the original already
-describes; that is fine. But an outcome invented around a placeholder ("improving [ADD: % accuracy]" when the
-original mentions no accuracy gain) is invented_outcome.
+Making the wording more professional for the SAME work is not inflation, it is the point of the rewrite:
+"shared results with supervisor" → "presented findings to supervisor", "worked on" → "developed" when the
+original shows they built it, "Learned about X" → "Studied X". Plural/singular changes ("project" →
+"projects" when the original implies several), word order and tense are never issues. Fail only when the
+new wording claims more ownership, scope, seniority or results than the original supports.
+A placeholder is a suggestion for the user to make the bullet more concrete. It is fine when it asks for a number
+(count, %, amount, time) or a specific detail (which tool, client type, product) about work the original already
+describes, e.g. "Checked [ADD: number of invoices] client invoices", "Built dashboards in [ADD: BI tool name]"
+when the original says "built dashboards".
+An outcome invented around a placeholder ("improving [ADD: % accuracy]" when the original mentions no accuracy
+gain) is invented_outcome.
 When unsure, FAIL. Return one item per bullet_id. For each problem give the exact words.
 
 EXAMPLES
@@ -138,6 +151,12 @@ REWRITTEN: Processed daily checks, credits, deposits and expenses in QuickBooks 
 → fail: misattributed_fact ("10+ clients" is in FACTS but not in this bullet)
 ORIGINAL:  Utilized QuickBooks daily to process checks, credits, deposits, and expenses for clients and reconciling accounts
 REWRITTEN: Processed daily checks, credits, deposits and expenses in QuickBooks and reconciled client accounts
+→ pass
+ORIGINAL:  Participate in monthly meetings with executive board to update club expenditures, discuss revenue sources
+REWRITTEN: Attended monthly executive board meetings to update club expenditures and discuss [ADD: revenue source]
+→ fail: placeholder_misuse ("[ADD: revenue source]" removes "revenue sources", which the original already had)
+ORIGINAL:  Proactively conducted thorough invoice checks, communicating any missing or inaccurate findings to clients
+REWRITTEN: Checked [ADD: number of invoices] client invoices and reported missing or inaccurate items to clients
 → pass
 """
 
