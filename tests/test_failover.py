@@ -1,7 +1,9 @@
-"""[C8] failover: primary → Layer 1 (backup key) → Layer 2 (backup model). Offline."""
+"""[C8] failover: primary → Layer 1 (backup key) → Layer 2 (backup model) → Layer 3 (OpenAI). Offline."""
 
+import json
 import logging
 
+import httpx2
 import pytest
 from google.genai import errors
 
@@ -9,9 +11,9 @@ from resume_revision import llm_client
 from resume_revision.config import Settings
 from resume_revision.grading import PanelMember, grade_resume
 from resume_revision.grading.mock import MockClient
-from resume_revision.llm_client import AllLayersFailed, FailoverClient, build_clients
+from resume_revision.llm_client import AllLayersFailed, FailoverClient, OpenAIClient, OpenAIError, build_clients, strict_schema
 from resume_revision.reader import read_resume
-from resume_revision.schemas import VisionLayoutResponse
+from resume_revision.schemas import LlmGradingResponse, LlmJudgeResponse, LlmRewriteResponse, VisionLayoutResponse
 
 @pytest.fixture(autouse=True)
 def no_sleep(monkeypatch):
@@ -104,6 +106,7 @@ def made(monkeypatch):
     monkeypatch.setattr(llm_client, "load_dotenv", lambda: None)
     monkeypatch.setattr(llm_client, "GeminiClient", lambda **kw: calls.append(kw) or Fake())
     monkeypatch.delenv("GEMINI_API_KEY_BACKUP", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     return calls
 
 
@@ -163,3 +166,73 @@ def test_no_second_round_after_a_slow_first_round(monkeypatch):
     with pytest.raises(AllLayersFailed):
         call(FailoverClient([("primary", p)]))
     assert p.asked == ["big", "big"]
+
+
+def test_layer3_answers_only_when_all_of_gemini_failed():
+    openai = Fake()
+    openai.provider = "openai"
+    last = ("gpt", "openai", openai)
+    assert call(FailoverClient([("primary", Fake({"big": err(503)}))], ["small"], last_resort=last)) == ("small", "primary", True)
+    assert openai.asked == []
+    down = FailoverClient([("primary", Fake({"big": err(429), "small": err(429)}))], ["small"], last_resort=last)
+    usage = []
+    down.generate_json("big", "p", VisionLayoutResponse, usage=usage)
+    assert (usage[0].provider_used, usage[0].model_used, usage[0].fallback_triggered) == ("openai", "gpt", True)
+
+
+def test_layer3_is_built_with_two_models_and_only_with_a_key(made, monkeypatch):
+    s = settings(openai_model="gpt-a", openai_model_b="gpt-b")
+    assert build_clients(s)["judge"].last_resort is None
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    c = build_clients(s)
+    assert {role: x.last_resort[0] for role, x in c.items()} == {
+        "grader_a": "gpt-a", "grader_b": "gpt-b", "rewriter": "gpt-a", "judge": "gpt-b", "vision": "gpt-a"}
+    assert build_clients(s, allow_fallback=False)["judge"].last_resort is None
+    with pytest.raises(ValueError, match="independent"):
+        build_clients(settings(openai_model="gpt-a", openai_model_b="gpt-a"))
+
+
+def openai_client(status, body, seen=None):
+    def handle(request):
+        if seen is not None:
+            seen.append(json.loads(request.content))
+        return httpx2.Response(status, json=body)
+
+    return OpenAIClient("sk-test", transport=httpx2.MockTransport(handle))
+
+
+def answer(*parts, status="completed"):
+    return {"status": status, "usage": {"input_tokens": 9, "output_tokens": 4},
+            "output": [{"type": "reasoning"}, {"type": "message", "content": list(parts)}]}
+
+
+def test_openai_request_and_answer():
+    seen, usage = [], []
+    c = openai_client(200, answer({"type": "output_text", "text": OK.model_dump_json()}), seen)
+    assert c.generate_json("gpt", "p", VisionLayoutResponse, images=[b"x"], usage=usage) == OK
+    assert (usage[0].prompt_tokens, usage[0].output_tokens) == (9, 4)
+    assert seen[0]["store"] is False and seen[0]["text"]["format"]["strict"] is True
+    assert [p["type"] for p in seen[0]["input"][0]["content"]] == ["input_text", "input_image"]
+
+
+def test_openai_problems_become_errors_without_the_key():
+    with pytest.raises(OpenAIError) as e:
+        openai_client(401, {"error": {"message": "Incorrect API key provided: sk-ab**yz."}}).generate_json("gpt", "p", VisionLayoutResponse)
+    assert e.value.code == 401 and "sk-" not in str(e.value)
+    for body in (answer({"type": "refusal", "refusal": "no"}), answer(status="incomplete")):
+        with pytest.raises(ValueError, match="no complete answer"):
+            openai_client(200, body).generate_json("gpt", "p", VisionLayoutResponse)
+
+
+@pytest.mark.parametrize("schema", [LlmGradingResponse, LlmRewriteResponse, LlmJudgeResponse, VisionLayoutResponse])
+def test_strict_schema_requires_every_field(schema):
+    def check(node):
+        if isinstance(node, list):
+            return [check(x) for x in node]
+        if isinstance(node, dict):
+            assert "$ref" not in node or len(node) == 1
+            if "properties" in node:
+                assert node["required"] == list(node["properties"]) and node["additionalProperties"] is False
+            [check(v) for v in node.values()]
+
+    check(strict_schema(schema.model_json_schema()))

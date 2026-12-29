@@ -1,19 +1,21 @@
 """[C8] The only place that talks to a model provider. Callers only use `generate_json`.
 
 GeminiClient     one key, one model: JSON out, small retry on transient 5xx.
-FailoverClient   Phase 4A: primary → Layer 1 (backup key) → Layer 2 (backup model). Layer 3 (another provider)
-                 will be one more client in the same list.
+OpenAIClient     the same for OpenAI's Responses API, used as Layer 3.
+FailoverClient   Phase 4A: primary → Layer 1 (backup key) → Layer 2 (backup model) → Layer 3 (another provider).
 build_clients()  one FailoverClient per role, with chains that can never make two independent roles share a model.
 """
 
 from __future__ import annotations
 
+import base64
 import logging
 import os
 import re
 import time
-from typing import Protocol, TypeVar
+from typing import Any, Protocol, TypeVar
 
+import httpx2
 from dotenv import load_dotenv
 from pydantic import BaseModel
 
@@ -83,12 +85,71 @@ class GeminiClient:
         return schema.model_validate_json(_FENCE.sub("", resp.text or ""))
 
 
+class OpenAIError(RuntimeError):
+    def __init__(self, code: int, message: str):
+        super().__init__(f"{code} {re.sub(r'sk-[^ ,]+', '[KEY]', message)}")  # a 401 quotes part of the key
+        self.code = code
+
+
+def strict_schema(node: Any) -> Any:
+    """Pydantic's JSON schema in the form OpenAI's strict mode accepts: every field required, nothing extra."""
+    if isinstance(node, list):
+        return [strict_schema(x) for x in node]
+    if not isinstance(node, dict):
+        return node
+    if "$ref" in node:
+        return {"$ref": node["$ref"]}
+    out = {k: ({name: strict_schema(sub) for name, sub in v.items()} if k in ("properties", "$defs") else strict_schema(v))
+           for k, v in node.items() if k not in ("default", "title")}
+    if "properties" in out:
+        out |= {"required": list(out["properties"]), "additionalProperties": False}
+    return out
+
+
+class OpenAIClient:
+    provider = "openai"
+
+    def __init__(self, api_key: str, timeout_s: float = 30.0, transport: httpx2.BaseTransport | None = None):
+        self._http = httpx2.Client(base_url="https://api.openai.com/v1", timeout=timeout_s, transport=transport,
+                                   headers={"Authorization": f"Bearer {api_key}"})
+
+    def generate_json(
+        self, model: str, prompt: str, schema: type[T], images: list[bytes] | None = None,
+        usage: list[Usage] | None = None,
+    ) -> T:
+        content = [{"type": "input_text", "text": prompt}]
+        content += [{"type": "input_image", "image_url": "data:image/png;base64," + base64.b64encode(i).decode()}
+                    for i in images or []]
+        r = self._http.post("/responses", json={
+            "model": model, "input": [{"role": "user", "content": content}], "store": False,
+            "reasoning": {"effort": "low"},
+            "text": {"format": {"type": "json_schema", "name": schema.__name__, "strict": True,
+                                "schema": strict_schema(schema.model_json_schema())}},
+        })
+        if r.is_error:
+            try:
+                message = r.json()["error"]["message"]
+            except (ValueError, KeyError, TypeError):
+                message = "no error message"
+            raise OpenAIError(r.status_code, message)
+        data = r.json()
+        parts = [p for item in data["output"] if item["type"] == "message" for p in item["content"]]
+        if data["status"] != "completed" or any(p["type"] == "refusal" for p in parts):
+            raise ValueError(f"OpenAI gave no complete answer (status {data['status']})")
+        if usage is not None:
+            u = data.get("usage") or {}
+            usage.append(Usage(prompt_tokens=u.get("input_tokens"), output_tokens=u.get("output_tokens"),
+                               cached_tokens=(u.get("input_tokens_details") or {}).get("cached_tokens") or 0))
+        return schema.model_validate_json("".join(p["text"] for p in parts if p["type"] == "output_text"))
+
+
 class AllLayersFailed(RuntimeError):
     pass
 
 
 class FailoverClient:
-    """Tries (model, key) pairs in order: primary, Layer 1 = same model on the backup key, Layer 2 = backup models.
+    """Tries (model, key) pairs in order: primary, Layer 1 = same model on the backup key, Layer 2 = backup models,
+    Layer 3 = `last_resort`, (model, key slot, client) of another provider.
 
     What is skipped depends on the error: a bad key rules out that key, 429 rules out that model on that key,
     anything else (overload, timeout, retired model, malformed JSON) rules out the model, since the other key
@@ -100,8 +161,9 @@ class FailoverClient:
     """
 
     def __init__(self, keys: list[tuple[str, LLMClient]], backup_models: list[str] | None = None,
-                 allow_fallback: bool = True):
+                 allow_fallback: bool = True, last_resort: tuple[str, str, LLMClient] | None = None):
         self.keys, self.backup_models, self.allow_fallback = keys, backup_models or [], allow_fallback
+        self.last_resort = last_resort
         self._bad_keys: set[str] = set()
         self._bad_models: set[str] = set()
         self._no_quota: set[tuple[str, str]] = set()
@@ -120,6 +182,8 @@ class FailoverClient:
         usage: list[Usage] | None = None,
     ) -> T:
         chain = [(m, slot, c) for m in [model, *self.backup_models] for slot, c in self.keys]
+        if self.last_resort:
+            chain.append(self.last_resort)
         if not self.allow_fallback:
             chain = chain[:1]
         errors: list[str] = []
@@ -176,15 +240,21 @@ def build_clients(s: Settings, allow_fallback: bool = True) -> dict[str, Failove
         "rewriter": [s.rewriter_model, *s.rewriter_backups], "judge": [s.judge_model, *s.judge_backups],
         "vision": [s.vision_model, *s.vision_backups],
     }
+    load_dotenv()
+    openai_key = os.getenv("OPENAI_API_KEY") if allow_fallback else None
+    openai_models = {role: s.openai_model_b if role in ("grader_b", "judge") else s.openai_model
+                     for role in chains} if openai_key else {}
     for a, b in (("grader_a", "grader_b"), ("rewriter", "judge")):
-        shared = set(chains[a]) & set(chains[b])
+        shared = {*chains[a], openai_models.get(a)} & {*chains[b], openai_models.get(b)} - {None, ""}
         if shared:
             raise ValueError(f"{a} and {b} must stay independent but share {', '.join(sorted(shared))}: check .env")
-    load_dotenv()
     backup_key = os.getenv("GEMINI_API_KEY_BACKUP")
-    has_backup = allow_fallback and (backup_key or any(len(c) > 1 for c in chains.values()))
+    has_backup = allow_fallback and (backup_key or any(openai_models.values()) or any(len(c) > 1 for c in chains.values()))
     fast = {"timeout_s": s.attempt_timeout_s, "retry_delays": ()} if has_backup else {}
     keys: list[tuple[str, LLMClient]] = [("primary", GeminiClient(**fast))]
     if backup_key and allow_fallback:
         keys.append(("backup", GeminiClient(api_key=backup_key, **fast)))
-    return {role: FailoverClient(keys, chain[1:], allow_fallback) for role, chain in chains.items()}
+    openai = OpenAIClient(openai_key, s.attempt_timeout_s) if openai_key else None
+    return {role: FailoverClient(keys, chain[1:], allow_fallback,
+                                 (openai_models[role], "openai", openai) if openai and openai_models[role] else None)
+            for role, chain in chains.items()}

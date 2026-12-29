@@ -23,6 +23,9 @@ class Settings:
     judge_backups: tuple[str, ...] = ()
     vision_backups: tuple[str, ...] = ()
     attempt_timeout_s: float = 30.0
+    # Layer 3 (OpenAI). Two models, because grader A/B and rewriter/judge must stay different here as well.
+    openai_model: str = ""  # grader A, rewriter, vision
+    openai_model_b: str = ""  # grader B, judge
 
 
 def _models(name: str, default: str) -> tuple[str, ...]:
@@ -44,5 +47,7 @@ def load_settings() -> Settings:
         rewriter_backups=_models("REWRITER_MODEL_BACKUPS", "gemma-4-31b-it"),
         judge_backups=_models("JUDGE_MODEL_BACKUPS", "gemma-4-26b-a4b-it"),
         vision_backups=_models("VISION_MODEL_BACKUPS", "gemini-3.1-flash-lite"),
+        openai_model=os.getenv("OPENAI_MODEL", "gpt-6-luna").strip(),
+        openai_model_b=os.getenv("OPENAI_MODEL_B", "gpt-5.6-luna").strip(),
         attempt_timeout_s=float(os.getenv("LLM_ATTEMPT_TIMEOUT_S", "30")),
     )

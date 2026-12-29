@@ -4,6 +4,8 @@
     POST /analyze   PDF (+ optional JD) → Phase 1 report + Phase 2 grading
     POST /rewrite   the `grading` object returned by /analyze (+ optional JD) → Phase 3 report
     POST /feedback  one Accept / Edit / Reject event → append-only log
+    GET  /feedback  the latest rows of that log
+    /demo/*         scripted tests for the web page, see demo.py
 
 Nothing is kept between calls: the caller holds the /analyze response and sends `grading` back to /rewrite,
 so a server restart in between loses nothing. The uploaded PDF only exists in a temp dir while it is read.
@@ -22,10 +24,13 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import pymupdf
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .config import load_settings
+from .demo import demo_router, png_data_url
 from .grading import PanelFailed, PanelMember, grade_resume
 from .reader import read_resume
 from .reader.pii import scrub_text
@@ -35,6 +40,7 @@ from .schemas import GradingReport, ReaderReport, RewriteReport, VerifiedFacts
 log = logging.getLogger(__name__)
 MAX_PDF_BYTES = 10 * 1024 * 1024
 MAX_JD_CHARS = 20_000
+WEB_ORIGINS = ["http://127.0.0.1:3000", "http://localhost:3000"]  # the local web page, nobody else
 _PDF_LOCK = threading.Lock()  # PyMuPDF is not thread-safe: read one PDF at a time
 _LOG_LOCK = threading.Lock()
 
@@ -47,6 +53,7 @@ class HealthResponse(BaseModel):
 class AnalyzeResponse(BaseModel):
     reader: ReaderReport
     grading: GradingReport = Field(description="Keep this and send it back unchanged to /rewrite")
+    masked_pages: list[str] = Field(default_factory=list, description="With `vision`: the exact images the model saw")
 
 
 class RewriteRequest(BaseModel):
@@ -104,7 +111,23 @@ def _panel_and_roles(mock: bool, allow_fallback: bool = True):
             ModelRole(s.rewriter_model, c["rewriter"]), ModelRole(s.judge_model, c["judge"]))
 
 
-def _read_upload(data: bytes) -> ReaderReport:
+def _vision_client(mock: bool, allow_fallback: bool = True):
+    """(client, model) for the optional layout review."""
+    if mock:
+        from .grading.mock import MockClient
+
+        return MockClient(), "mock-vision"
+    from .llm_client import build_clients
+
+    s = load_settings()
+    try:
+        return build_clients(s, allow_fallback)["vision"], s.vision_model
+    except (RuntimeError, ValueError) as e:
+        raise HTTPException(503, str(e)) from e
+
+
+def _read_upload(data: bytes, vision=None) -> tuple[ReaderReport, list[str]]:
+    """`vision` = (client, model) also sends masked page images; returns the report and those images."""
     if len(data) > MAX_PDF_BYTES:
         raise HTTPException(413, f"PDF is larger than {MAX_PDF_BYTES // 1024 // 1024} MB")
     if b"%PDF-" not in data[:1024]:
@@ -118,7 +141,12 @@ def _read_upload(data: bytes) -> ReaderReport:
             with tempfile.TemporaryDirectory(prefix="resume_") as d:
                 path = Path(d) / "upload.pdf"  # the user's file name may contain their name: never used or logged
                 path.write_bytes(data)
-                return read_resume(path)
+                if vision is None:
+                    return read_resume(path), []
+                report = read_resume(path, vision=True, client=vision[0], vision_model=vision[1], out_dir=Path(d) / "masked")
+                pages = [png_data_url(Path(p).read_bytes()) for p in report.layout.masked_image_paths]
+                report.layout.masked_image_paths = []  # the temp files are gone after this block
+                return report, pages
     except Exception as e:  # noqa: BLE001
         log.warning("[api] unreadable PDF: %s", type(e).__name__)
         raise HTTPException(422, "The PDF could not be read (damaged or password-protected?)") from e
@@ -129,6 +157,10 @@ def create_app(*, mock: bool = False, allow_fallback: bool = True,
     app = FastAPI(title="Resume Revision API", version="0.4.0")
     mode = "mock" if mock else "real"
     feedback_file = Path(feedback_path)
+    app.add_middleware(CORSMiddleware, allow_origins=WEB_ORIGINS, allow_methods=["GET", "POST"], allow_headers=["*"])
+    # A website cannot reach this server by pointing its own domain name at 127.0.0.1.
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+    app.include_router(demo_router(mode, allow_fallback, _PDF_LOCK))
 
     @app.get("/health")
     def health() -> HealthResponse:
@@ -138,8 +170,10 @@ def create_app(*, mock: bool = False, allow_fallback: bool = True,
     def analyze(
         file: Annotated[UploadFile, File(description="Resume PDF")],
         jd: Annotated[str | None, Form(max_length=MAX_JD_CHARS, description="Optional job description")] = None,
+        vision: Annotated[bool, Form(description="Also review the layout from masked page images")] = False,
     ) -> AnalyzeResponse:
-        reader = _read_upload(file.file.read(MAX_PDF_BYTES + 1))
+        reader, pages = _read_upload(file.file.read(MAX_PDF_BYTES + 1),
+                                     _vision_client(mock, allow_fallback) if vision else None)
         members, _, _ = _panel_and_roles(mock, allow_fallback)
         try:
             grading = grade_resume(reader, members, jd)
@@ -147,7 +181,7 @@ def create_app(*, mock: bool = False, allow_fallback: bool = True,
             raise HTTPException(503, str(e)) from e
         except ValueError as e:  # nothing to grade: image-only PDF or no bullets found
             raise HTTPException(422, str(e)) from e
-        return AnalyzeResponse(reader=reader, grading=grading)
+        return AnalyzeResponse(reader=reader, grading=grading, masked_pages=pages)
 
     @app.post("/rewrite")
     def rewrite(req: RewriteRequest) -> RewriteReport:
@@ -167,5 +201,12 @@ def create_app(*, mock: bool = False, allow_fallback: bool = True,
             with feedback_file.open("a", encoding="utf-8") as f:
                 f.write(row.model_dump_json() + "\n")
         return FeedbackResponse()
+
+    @app.get("/feedback")
+    def recent_feedback(limit: Annotated[int, Query(ge=1, le=100)] = 10) -> list[FeedbackRow]:
+        """Newest first."""
+        with _LOG_LOCK:
+            lines = feedback_file.read_text(encoding="utf-8").splitlines() if feedback_file.exists() else []
+        return [FeedbackRow.model_validate_json(x) for x in reversed(lines[-limit:])]
 
     return app
