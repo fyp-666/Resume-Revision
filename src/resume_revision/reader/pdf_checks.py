@@ -112,6 +112,36 @@ def extract_pages(doc: pymupdf.Document) -> list[RawPage]:
     return pages
 
 
+def headlines(page: pymupdf.Page) -> list[str]:
+    """Large text lines of a page, biggest first: the name is usually the largest
+    text wherever it sits. One-word lines stacked at the same size ("ALEX" above
+    "CHEN") are also returned joined."""
+    lines: list[tuple[float, pymupdf.Rect, str]] = []
+    weights: dict[float, int] = {}
+    for b in page.get_text("dict")["blocks"]:
+        for ln in b.get("lines", []):
+            text = "".join(s["text"] for s in ln["spans"]).strip()
+            if not text:
+                continue
+            for s in ln["spans"]:
+                weights[round(s["size"], 1)] = weights.get(round(s["size"], 1), 0) + len(s["text"])
+            lines.append((round(max(s["size"] for s in ln["spans"]), 1), pymupdf.Rect(ln["bbox"]), text))
+    if not lines:
+        return []
+    body = max(weights, key=lambda k: weights[k])
+    big = sorted((x for x in lines if x[0] >= body * 1.2), key=lambda x: (-x[0], x[1].y0, x[1].x0))
+    out: list[str] = []
+    for i, (size, rect, text) in enumerate(big):
+        nxt = big[i + 1] if i + 1 < len(big) else None
+        if nxt and nxt[0] == size and " " not in text + nxt[2]:
+            below = abs(nxt[1].x0 - rect.x0) < size * 3 and 0 <= nxt[1].y0 - rect.y0 < size * 2.2
+            beside = abs(nxt[1].y0 - rect.y0) < 2 and 0 <= nxt[1].x0 - rect.x1 < size * 2
+            if below or beside:
+                out.append(f"{text} {nxt[2]}")
+        out.append(text)
+    return out[:6]
+
+
 def ats_check(pages: list[RawPage], links: list[LinkInfo]) -> AtsCheck:
     counts = [len(re.sub(r"\s", "", p.text)) for p in pages]
     # A short page with no pictures is just short (e.g. a cover page or a last

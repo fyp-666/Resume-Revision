@@ -45,6 +45,9 @@ class RedactionSummary(BaseModel):
     phones: int = 0
     urls: int = 0
     names: int = 0
+    addresses: int = 0
+    handles: int = 0
+    birth_dates: int = 0
 
 
 class LayoutNotes(BaseModel):

@@ -11,9 +11,9 @@ import pymupdf
 from ..llm_client import LLMClient
 from ..schemas import LayoutNotes, ReaderReport, RedactionSummary
 from .bullets import split_bullets
-from .pdf_checks import MIN_CHARS_PER_PAGE, ats_check, extract_links, extract_pages, personal_uris
+from .pdf_checks import MIN_CHARS_PER_PAGE, ats_check, extract_links, extract_pages, headlines, personal_uris
 from .pii import display_variants, guess_name, scrub_text
-from .vision import render_masked_pages, review_layout
+from .vision import MaskingError, render_masked_pages, review_layout
 
 log = logging.getLogger(__name__)
 
@@ -44,27 +44,30 @@ def read_resume(
         link_targets = personal_uris(doc)
         pages = extract_pages(doc)
         author = (doc.metadata or {}).get("author")
+        # Contact details live on the first page with real text (some PDFs start
+        # with a cover/title page).
+        first = next((p for p in pages if len(p.text.strip()) >= MIN_CHARS_PER_PAGE), pages[0] if pages else None)
+        big_text = headlines(doc[first.number - 1]) if first else []
     finally:
         doc.close()
     ats = ats_check(pages, links)
     log.info("read %s: %d pages, %d links, ats=%s", resume_id, page_count, len(links), ats.status)
 
-    # Step 2 — scrub PII from text. The name is guessed once (page-1 header +
-    # metadata) and removed from every page.
-    # Contact details live on the first page with real text (some PDFs start
-    # with a cover/title page).
-    first = next((p for p in pages if len(p.text.strip()) >= MIN_CHARS_PER_PAGE), pages[0] if pages else None)
-    names = guess_name(first.text if first else "", author)
+    # Step 2 — scrub PII from text. The name is guessed once and removed from every page.
+    names = guess_name(first.text if first else "", author, big_text)
     literals = [v for uri in link_targets for v in display_variants(uri)]
     summary = RedactionSummary()
     found: list[str] = []
     fixed: list[tuple[int, str]] = []
     for p in pages:
-        r = scrub_text(p.text, names, literals, header_lines=8 if p is first else 0)
+        r = scrub_text(p.text, names, literals, header_lines=8 if p is first else 0, footer_lines=3)
         fixed.append((p.number, r.text))
         found.extend(x for x in r.found if x not in found)
         for k, v in r.summary.model_dump().items():
             setattr(summary, k, getattr(summary, k) + v)
+
+    if not summary.names and ats.status != "image_only":
+        log.warning("%s: no candidate name found, so a name may remain in the text", resume_id)
 
     # Step 3 — split bullets with stable IDs (Phase 2 contract)
     bullets = split_bullets(fixed)
@@ -79,11 +82,18 @@ def read_resume(
             reason="image-only PDF: PII cannot be located for masking; use --mask-header or a dummy header",
         )
         if mask_header > 0:
-            imgs, saved = render_masked_pages(pdf_path, [], Path(out_dir) if out_dir else None, mask_header, file_stem=resume_id)
+            imgs, saved = render_masked_pages(pdf_path, [], Path(out_dir) if out_dir else None, mask_header, file_stem=resume_id, mask_pictures=False)
             layout = review_layout(client, vision_model, imgs, saved)
+    elif not summary.names and mask_header <= 0:
+        layout = LayoutNotes(
+            status="skipped", reason="candidate name not found, so it cannot be masked; use --mask-header to cover the top of the page",
+        )
     else:
-        imgs, saved = render_masked_pages(pdf_path, found, Path(out_dir) if out_dir else None, mask_header, file_stem=resume_id)
-        layout = review_layout(client, vision_model, imgs, saved)
+        try:
+            imgs, saved = render_masked_pages(pdf_path, found, Path(out_dir) if out_dir else None, mask_header, file_stem=resume_id)
+            layout = review_layout(client, vision_model, imgs, saved)
+        except MaskingError as e:
+            layout = LayoutNotes(status="skipped", reason=f"page image not sent: {e}")
 
     return ReaderReport(
         resume_id=resume_id,

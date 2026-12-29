@@ -15,5 +15,6 @@ def samples(tmp_path_factory):
     d = tmp_path_factory.mktemp("samples")
     mod.single_column(d / "sample_resume.pdf")
     mod.two_column(d / "two_column.pdf")
+    mod.sidebar_photo(d / "sidebar_photo.pdf")
     mod.image_only(d / "sample_resume.pdf", d / "image_only.pdf")
     return d
