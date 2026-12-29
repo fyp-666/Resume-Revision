@@ -15,6 +15,7 @@ from ..schemas import (
     ModelTiming,
     ModelVote,
     PanelTiming,
+    Usage,
 )
 from .rubric import GAP_THRESHOLD, REWRITE_THRESHOLD
 
@@ -36,9 +37,11 @@ class PanelResult:
 async def _call(member: PanelMember, prompt: str, t0: float) -> tuple[LlmGradingResponse | None, ModelTiming]:
     start = time.perf_counter() - t0
     log.info("[panel] %-24s start  t=%.2fs", member.model, start)
+    usage: list[Usage] = []
     try:
         # SDK call is synchronous → run it in a worker thread so both calls overlap.
-        resp = await asyncio.to_thread(member.client.generate_json, member.model, prompt, LlmGradingResponse)
+        resp = await asyncio.to_thread(member.client.generate_json, member.model, prompt, LlmGradingResponse,
+                                       usage=usage)
         err = None
     except Exception as e:  # one model failing must not kill the whole panel
         resp, err = None, f"{type(e).__name__}: {str(e)[:200]}"
@@ -47,6 +50,7 @@ async def _call(member: PanelMember, prompt: str, t0: float) -> tuple[LlmGrading
     return resp, ModelTiming(
         model=member.model, start_s=round(start, 3), end_s=round(end, 3),
         duration_s=round(end - start, 3), ok=resp is not None, error=err,
+        **(usage[0].model_dump(include={"provider_used", "model_used", "key_slot", "fallback_triggered"}) if usage else {}),
     )
 
 
@@ -77,18 +81,20 @@ def run_panel(members: list[PanelMember], prompt: str) -> PanelResult:
     return asyncio.run(run_panel_async(members, prompt))
 
 
-def aggregate(bullets: list[Bullet], responses: dict[str, LlmGradingResponse], panel: list[str]) -> list[GradedBullet]:
+def aggregate(bullets: list[Bullet], responses: dict[str, LlmGradingResponse], panel: list[str],
+              used: dict[str, str] | None = None) -> list[GradedBullet]:
     """Average in Python and apply the routing rule.
 
     A wide gap forces a rewrite even when the average looks fine: [3, 5] → 4.0
     would pass an average-only rule, but the disagreement means the bullet is
-    ambiguous, and a rewrite is the cheap, safe default.
+    ambiguous, and a rewrite is the cheap, safe default. `used` maps a panel slot to the model that really
+    answered (a backup may have stepped in), so votes name the true grader.
     """
     by_model = {m: {g.bullet_id: g for g in r.grades} for m, r in responses.items()}
     out: list[GradedBullet] = []
     for b in bullets:
         votes = [
-            ModelVote(model=m, score=by_model[m][b.bullet_id].answers.score(), answers=by_model[m][b.bullet_id].answers)
+            ModelVote(model=(used or {}).get(m, m), score=by_model[m][b.bullet_id].answers.score(), answers=by_model[m][b.bullet_id].answers)
             for m in panel
             if m in by_model and b.bullet_id in by_model[m]
         ]
@@ -106,7 +112,7 @@ def aggregate(bullets: list[Bullet], responses: dict[str, LlmGradingResponse], p
             reasons.append(f"models disagree (gap {gap} >= {GAP_THRESHOLD})")
         if len(scores) < len(panel):
             reasons.append("single-model score (panel incomplete)")
-        jd_flags = [by_model[v.model][b.bullet_id].jd_relevant for v in votes]
+        jd_flags = [by_model[m][b.bullet_id].jd_relevant for m in panel if b.bullet_id in by_model.get(m, {})]
         jd_flags = [f for f in jd_flags if f is not None]
         out.append(GradedBullet(
             bullet_id=b.bullet_id, text=b.text, scores=scores, avg_score=avg, score_gap=gap,

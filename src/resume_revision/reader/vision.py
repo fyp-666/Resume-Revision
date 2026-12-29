@@ -18,7 +18,7 @@ from pathlib import Path
 import pymupdf
 
 from ..llm_client import LLMClient
-from ..schemas import LayoutNotes, VisionLayoutResponse
+from ..schemas import LayoutNotes, Usage, VisionLayoutResponse
 
 MAX_PAGES = 2  # one request with ≤2 images keeps quota use at 1 RPD per resume
 
@@ -74,12 +74,13 @@ def review_layout(
 ) -> LayoutNotes:
     if client is None:
         return LayoutNotes(status="skipped", reason="no LLM client / API key", masked_image_paths=saved_paths)
+    usage: list[Usage] = []
     try:
-        resp = client.generate_json(model, VISION_PROMPT, VisionLayoutResponse, images=images)
+        resp = client.generate_json(model, VISION_PROMPT, VisionLayoutResponse, images=images, usage=usage)
     except Exception as e:  # quota (429), timeout, bad JSON... never block the text pipeline
         return LayoutNotes(
             status="failed", reason=f"{type(e).__name__}: {str(e)[:200]}", model=model, masked_image_paths=saved_paths
         )
     return LayoutNotes(
-        status="ok", model=model, summary=resp.summary, issues=resp.issues[:6], masked_image_paths=saved_paths
+        status="ok", model=(usage[0].model_used if usage else None) or model, summary=resp.summary, issues=resp.issues[:6], masked_image_paths=saved_paths
     )

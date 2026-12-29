@@ -4,6 +4,7 @@
     uv run resume-revision grade outputs/p1.json [--jd jd.txt] [--mock] [-o outputs/p2.json]
     uv run resume-revision run   samples/sample_resume.pdf [--jd jd.txt] [--vision] [--mock] [--rewrite]
     uv run resume-revision rewrite outputs/p2.json [--jd jd.txt] [--mock [--plant SCENARIO]] [-o outputs/p3.json]
+    uv run resume-revision serve [--mock] [--port 8000]
 """
 
 from __future__ import annotations
@@ -17,14 +18,16 @@ from .config import load_settings
 from .schemas import GradingReport, ReaderReport
 
 
-def _client(mock: bool, delay: float = 0.0, strict: bool = False):
-    if mock:
-        from .grading.mock import MockClient
+def _mock_client(delay: float = 0.0, strict: bool = False):
+    from .grading.mock import MockClient
 
-        return MockClient(delay_s=delay, strict=strict)
-    from .llm_client import GeminiClient
+    return MockClient(delay_s=delay, strict=strict)
 
-    return GeminiClient()
+
+def _real_clients(args, settings):
+    from .llm_client import build_clients
+
+    return build_clients(settings, allow_fallback=not args.no_fallback)
 
 
 def _emit(model, out: str | None) -> None:
@@ -43,7 +46,7 @@ def _read(args, settings) -> ReaderReport:
     client = None
     if args.vision:
         if args.mock or settings.has_api_key:
-            client = _client(args.mock)
+            client = _mock_client() if args.mock else _real_clients(args, settings)["vision"]
         else:
             logging.warning("--vision requested but GEMINI_API_KEY is missing: layout review will be skipped")
     return read_resume(
@@ -58,11 +61,11 @@ def _grade(report: ReaderReport, args, settings):
 
     jd = Path(args.jd).read_text(encoding="utf-8") if args.jd else None
     if args.mock:
-        members = [PanelMember("mock-a", _client(True, args.mock_delay)),
-                   PanelMember("mock-b-strict", _client(True, args.mock_delay * 1.5, strict=True))]
+        members = [PanelMember("mock-a", _mock_client(args.mock_delay)),
+                   PanelMember("mock-b-strict", _mock_client(args.mock_delay * 1.5, strict=True))]
     else:
-        c = _client(False)  # one key, two models
-        members = [PanelMember(settings.grader_model_a, c), PanelMember(settings.grader_model_b, c)]
+        c = _real_clients(args, settings)
+        members = [PanelMember(settings.grader_model_a, c["grader_a"]), PanelMember(settings.grader_model_b, c["grader_b"])]
     return grade_resume(report, members, jd)
 
 
@@ -78,8 +81,8 @@ def _rewrite(grading: GradingReport, args, settings, out: str) -> int:
         c = MockRewriteClient(plant=getattr(args, "plant", None))
         roles = ModelRole("mock-rewriter", c), ModelRole("mock-judge", c)
     else:
-        c = _client(False)
-        roles = ModelRole(settings.rewriter_model, c), ModelRole(settings.judge_model, c)
+        c = _real_clients(args, settings)
+        roles = ModelRole(settings.rewriter_model, c["rewriter"]), ModelRole(settings.judge_model, c["judge"])
     report = rewrite_resume(grading, *roles, jd=jd)
     json_path, md_path = output_paths(out, report.completed)
     _emit(report, str(json_path))
@@ -95,8 +98,10 @@ def _rewrite(grading: GradingReport, args, settings, out: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="resume-revision", description="Resume Revision — Phases 1-3")
+    ap = argparse.ArgumentParser(prog="resume-revision", description="Resume Revision — Phases 1-4A")
     ap.add_argument("-v", "--verbose", action="store_true", help="debug logs")
+    ap.add_argument("--no-fallback", action="store_true",
+                    help="primary key and models only (for benchmarks); goes before the command")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def read_opts(p):
@@ -135,11 +140,22 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--rewrite", action="store_true", help="also run Phase 3")
     p_run.add_argument("-o", "--out-dir", default="outputs")
 
+    p_srv = sub.add_parser("serve", help="Phase 4A: REST API on this computer only (docs at /docs)")
+    p_srv.add_argument("--mock", action="store_true", help="offline mock models (no API key, no quota)")
+    p_srv.add_argument("--port", type=int, default=8000)
+
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     for noisy in ("httpx", "httpx2", "httpcore", "google_genai"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    if args.cmd == "serve":
+        import uvicorn
+
+        from .api import create_app
+
+        uvicorn.run(create_app(mock=args.mock, allow_fallback=not args.no_fallback), host="127.0.0.1", port=args.port)
+        return 0
     settings = load_settings()
 
     try:

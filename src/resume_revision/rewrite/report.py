@@ -23,6 +23,11 @@ def output_paths(json_path: str | Path, completed: bool) -> tuple[Path, Path]:
     return p.with_name(stem + ".json"), p.with_name(stem + ".md")
 
 
+def _who(c) -> str:
+    """The model that answered, and which one it stood in for."""
+    return f"{c.model_used} (fallback for {c.model}, {c.key_slot} key)" if c.fallback_triggered else c.model
+
+
 def render_markdown(r: RewriteReport) -> str:
     s = r.stats
     out: list[str] = []
@@ -68,7 +73,7 @@ def render_markdown(r: RewriteReport) -> str:
         out += ["", "## Model calls", "", "| step | model | ok | prompt tokens | cached tokens | shared prefix chars |",
                 "|---|---|---|---|---|---|"]
         for c in r.calls:
-            out.append(f"| {c.purpose} | {c.model} | {'yes' if c.ok else 'NO'} | {c.prompt_tokens} | "
+            out.append(f"| {c.purpose} | {_who(c)} | {'yes' if c.ok else 'NO'} | {c.prompt_tokens} | "
                        f"{c.cached_tokens} | {c.shared_prefix_chars if c.shared_prefix_chars is not None else '-'} |")
     return "\n".join(out) + "\n"
 

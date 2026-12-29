@@ -28,7 +28,8 @@ def grade_resume(report: ReaderReport, members: list[PanelMember], jd: str | Non
         errs = "; ".join(f"{c.model}: {c.error}" for c in result.timing.calls)
         raise PanelFailed(f"All panel models failed: {errs}")
 
-    bullets = aggregate(report.bullets, result.responses, panel)
+    bullets = aggregate(report.bullets, result.responses, panel,
+                        used={c.model: c.model_used for c in result.timing.calls if c.model_used})
     facts, dropped = ground_facts([r.facts for r in result.responses.values()], report.scrubbed_text)
     return GradingReport(
         resume_id=report.resume_id,

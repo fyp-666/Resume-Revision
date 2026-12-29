@@ -149,6 +149,10 @@ class ModelTiming(BaseModel):
     duration_s: float
     ok: bool
     error: str | None = None
+    provider_used: str | None = None
+    model_used: str | None = Field(None, description="The model that actually answered")
+    key_slot: str | None = None
+    fallback_triggered: bool = False
 
 
 class PanelTiming(BaseModel):
@@ -188,6 +192,10 @@ class Usage(BaseModel):
     prompt_tokens: int | None = None
     cached_tokens: int | None = None
     output_tokens: int | None = None
+    provider_used: str | None = None
+    model_used: str | None = Field(None, description="The model that actually answered")
+    key_slot: str | None = None
+    fallback_triggered: bool = False
 
 
 class RewriteItem(BaseModel):
@@ -282,6 +290,10 @@ class CallRecord(BaseModel):
     prompt_tokens: int | None = None
     cached_tokens: int | None = None
     output_tokens: int | None = None
+    provider_used: str | None = None
+    model_used: str | None = Field(None, description="The model that actually answered")
+    key_slot: str | None = None
+    fallback_triggered: bool = False
     shared_prefix_chars: int | None = Field(
         None, description="Common prefix with the previous prompt of the same family (retry↔rewrite, rejudge↔judge)"
     )

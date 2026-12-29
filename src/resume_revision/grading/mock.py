@@ -27,7 +27,7 @@ class MockClient:
     def __init__(self, delay_s: float = 0.0, strict: bool = False, fail: bool = False):
         self.delay_s, self.strict, self.fail = delay_s, strict, fail
 
-    def generate_json(self, model: str, prompt: str, schema: type[BaseModel], images=None):
+    def generate_json(self, model: str, prompt: str, schema: type[BaseModel], images=None, usage=None):
         time.sleep(self.delay_s)
         if self.fail:
             raise TimeoutError(f"mock {model} timed out")

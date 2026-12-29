@@ -97,6 +97,8 @@ class _Runner:
             purpose=purpose, model=role.model, ok=err is None, error=err,
             duration_s=round(time.perf_counter() - t0, 3),
             prompt_tokens=u.prompt_tokens, cached_tokens=u.cached_tokens, output_tokens=u.output_tokens,
+            provider_used=u.provider_used, model_used=u.model_used, key_slot=u.key_slot,
+            fallback_triggered=u.fallback_triggered,
             shared_prefix_chars=_common_prefix(prev, prompt) if prev is not None else None,
         ))
         self.last_prompt[family] = prompt
