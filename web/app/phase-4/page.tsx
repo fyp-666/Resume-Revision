@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { API, call, post, type FailoverResult, type FeedbackRow, type LiveResult, type MaskingResult } from "@/components/api";
+import { API, call, post, STATUS_TEXT, type FailoverResult, type FeedbackRow, type LiveResult, type MaskingResult } from "@/components/api";
 import { useSession } from "@/components/session";
 import { TestIntro, TestSection } from "@/components/test-page";
 import { Problem, RedactionList, Verdict } from "@/components/ui";
@@ -9,9 +9,9 @@ import { Problem, RedactionList, Verdict } from "@/components/ui";
 const OUTAGES = [
   ["healthy", "一切正常", "主模型直接回答"],
   ["bad_key", "主 key 失效（401）", "换备用 key，模型不变"],
-  ["quota", "主模型额度用完（429）", "两个 key 都试过，再换备用模型"],
+  ["quota", "主模型额度用完（429）", "不换 key，直接换备用模型"],
   ["overloaded", "主模型过载（503）", "原地重试一次，再换备用模型"],
-  ["gemini_down", "Gemini 全部不可用（429）", "四种组合都试过，再换 OpenAI"],
+  ["gemini_down", "Gemini 全部不可用（429）", "两个模型都试过，再换 OpenAI"],
   ["all_down", "连 OpenAI 也不可用", "明确报错，不假装成功"],
   ["no_fallback", "关闭容灾（429）", "第一次失败就停"],
 ] as const;
@@ -26,7 +26,8 @@ const upload = (bytes: string) => {
   return { method: "POST", body: f };
 };
 const json = (body: unknown) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-const EVENT = { resume_id: "resume_000000000000", bullet_id: "b1", original_bullet: "a", rewritten_bullet: "b", grader_scores: [1], verified_fact_list: {} };
+const EVENT = { resume_id: "resume_000000000000", bullet_id: "b1", original_bullet: "a", rewritten_bullet: "b", grader_scores: [1], verified_fact_list: {},
+  grader_models_used: ["x"], rewriter_model_used: "x", judge_model_used: "x", prompt_version: "00000000", rewrite_status: "accepted" };
 // None of these reaches a model or writes a row, so they are safe in real mode too.
 const API_CHECKS: [string, string, RequestInit | undefined, number][] = [
   ["服务在线", "/health", undefined, 200],
@@ -58,7 +59,7 @@ function Failover() {
   const shown = results[open];
   return (
     <TestSection title="模型出故障时怎么换（模拟）" how={<><p>故障是模拟的，换 key、换模型用的是正式代码。格子里的数字是尝试顺序。</p>
-      <p>三层备用：第 1 层换 key，第 2 层换模型，第 3 层换到 OpenAI。</p>
+      <p>三层备用：第 1 层换 key，第 2 层换模型，第 3 层换到 OpenAI。只有主 key 失效才换 key；额度用完或过载时直接换模型。</p>
       <button className="primary" disabled={!!busy} onClick={() => void run(OUTAGES.map((o) => o[0]))}>{busy ? "正在运行…" : "全部运行"}</button></>}>
       {error && <Problem>{error}</Problem>}
       <ul className="cases">{OUTAGES.map(([id, name, expect]) => (
@@ -186,12 +187,14 @@ function Feedback() {
   useEffect(() => { void load(); }, [load]);
   return (
     <TestSection title="反馈有没有存下来" how={<><p>先到“改简历”里点采用、改一下或保留原句，再回来看最新一行。记录存在本机的 <code>outputs/feedback.jsonl</code>。</p>
+      <p>每行也记下实际用的模型、prompt 版本和是否重试过，以后才分得清效果为什么变了。prompt 改一个字，版本号就会变。</p>
       <p>想看打码，可以在“改一下”里写一个假邮箱，存下来应该是 <code>[EMAIL]</code>。</p><button className="primary" onClick={() => void load()}>刷新</button></>}>
       {error && <Problem>{error}</Problem>}
-      {rows && (rows.length ? <table className="checks"><thead><tr><th>时间</th><th>选择</th><th>最终文字</th><th>评分</th><th>来源</th></tr></thead>
+      {rows && (rows.length ? <table className="checks"><thead><tr><th>时间</th><th>选择</th><th>最终文字</th><th>评分</th><th>改写模型</th><th>检查结果</th><th>Prompt 版本</th><th>来源</th></tr></thead>
         <tbody>{rows.map((r, i) => <tr key={i}><td className="num">{new Date(r.received_at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</td>
           <td>{ACTION[r.user_action]}</td><td lang="en">{r.edited_bullet ?? (r.user_action === "reject" ? r.original_bullet : r.rewritten_bullet)}</td>
-          <td className="num">{r.grader_scores.join(" / ")}</td><td>{r.mode === "mock" ? "模拟" : "真实"}</td></tr>)}</tbody></table>
+          <td className="num">{r.grader_scores.join(" / ")}</td>
+          <td><code>{r.rewriter_model_used ?? "未记录"}</code></td><td>{r.rewrite_status ? STATUS_TEXT[r.rewrite_status] : "未记录"}</td><td><code>{r.prompt_version ?? "未记录"}</code></td><td>{r.mode === "mock" ? "模拟" : "真实"}</td></tr>)}</tbody></table>
         : <p className="quiet">还没有反馈。</p>)}
       <div className="restart"><h3>后端重启后还能继续吗</h3>
         <p>分析完一份简历后，关掉后端窗口再启动，然后回到“改简历”点“重新改写”。评分数据存在浏览器里，所以不用重新上传。</p>

@@ -291,3 +291,24 @@ def test_cli_rewrite_mock(tmp_path, plant, ok):
     else:
         assert rc != 0 and not out.exists() and partial_json.exists() and partial_md.exists()
         assert "INCOMPLETE" in partial_md.read_text(encoding="utf-8")[:300]
+
+
+def test_attempts_name_the_models_that_really_answered():
+    from resume_revision.rewrite.mock import MockRewriteClient
+    from resume_revision.rewrite.prompts import PROMPT_VERSION
+
+    class Switching(MockRewriteClient):
+        """A backup answers every call after the first."""
+        n = 0
+
+        def generate_json(self, model, prompt, schema, images=None, usage=None):
+            self.n += 1
+            resp = super().generate_json(model, prompt, schema, images=images)
+            usage.append(Usage(model_used=model if self.n == 1 else f"{model}-backup"))
+            return resp
+
+    rep = rewrite_resume(grading_report(weak=("b1",)), ModelRole("r", Switching("fix_on_retry")), ModelRole("j", Switching()))
+    first, second = rep.bullets[0].attempts
+    assert (first.rewriter_used, first.judge_used) == ("r", None)  # blocked by Layer A, never judged
+    assert second.rewriter_used == "r-backup" and second.judge_used == "j" and second.adopted
+    assert rep.prompt_version == PROMPT_VERSION and len(PROMPT_VERSION) == 8

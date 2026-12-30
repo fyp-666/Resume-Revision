@@ -261,6 +261,8 @@ class Attempt(BaseModel):
     layer_b_passed: bool | None = Field(None, description="None = not sent to Layer B")
     violations: list[Violation] = Field(default_factory=list)
     adopted: bool = False
+    rewriter_used: str | None = Field(None, description="The model that actually wrote this attempt")
+    judge_used: str | None = Field(None, description="The model that actually judged it; None = not sent to Layer B")
 
 
 class Placeholder(BaseModel):
@@ -325,6 +327,7 @@ class RewriteReport(BaseModel):
     resume_id: str
     rewriter_model: str
     judge_model: str
+    prompt_version: str = Field("", description="Hash of the rewriter and judge prompts; changes with any wording change")
     jd_provided: bool
     completed: bool = True
     failure: RewriteError | None = None

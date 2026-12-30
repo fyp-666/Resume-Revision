@@ -74,6 +74,12 @@ class FeedbackEvent(BaseModel):
     user_action: Literal["accept", "edit", "reject"]
     grader_scores: list[int]
     verified_fact_list: VerifiedFacts
+    # Where the rewrite came from: without this, Phase 5 cannot tell a better prompt from a model that was swapped in.
+    grader_models_used: list[Annotated[str, Field(max_length=100)]] = Field(description="Same order as grader_scores")
+    rewriter_model_used: str = Field(max_length=100)
+    judge_model_used: str | None = Field(max_length=100, description="null when Layer A blocked it before the judge")
+    prompt_version: str = Field(pattern=r"^[0-9a-f]{8}$")
+    rewrite_status: Literal["accepted", "accepted_after_retry", "fallback_original"]
 
     @model_validator(mode="after")
     def _edit_has_text(self) -> FeedbackEvent:
@@ -83,6 +89,12 @@ class FeedbackEvent(BaseModel):
 
 
 class FeedbackRow(FeedbackEvent):
+    # Rows logged before 2026-12-30 do not have these.
+    grader_models_used: list[str] | None = None
+    rewriter_model_used: str | None = None
+    judge_model_used: str | None = None
+    prompt_version: str | None = None
+    rewrite_status: Literal["accepted", "accepted_after_retry", "fallback_original"] | None = None
     received_at: str
     mode: Literal["mock", "real"]
 

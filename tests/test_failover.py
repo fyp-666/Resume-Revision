@@ -64,13 +64,14 @@ def test_layer1_bad_key_uses_backup_key_and_drops_the_bad_one(e):
     assert p.asked == ["big"]  # not tried again within the request
 
 
-def test_429_goes_through_layer_1_then_layer_2():
-    p, b = Fake({"big": err(429)}), Fake({"big": err(429)})
-    assert call(FailoverClient([("primary", p), ("backup", b)], ["small"])) == ("small", "primary", True)
-    assert (p.asked, b.asked) == (["big", "small"], ["big"])
+def test_429_never_moves_to_the_backup_key():
+    p, b = Fake({"big": err(429), "small": err(429)}), Fake()
+    with pytest.raises(AllLayersFailed):
+        call(FailoverClient([("primary", p), ("backup", b)], ["small"]))
+    assert (p.asked, b.asked) == (["big", "small"], [])
 
 
-@pytest.mark.parametrize("e", [err(503), err(504), err(404), TimeoutError("slow"), ValueError("malformed JSON")])
+@pytest.mark.parametrize("e", [err(429), err(503), err(504), err(404), TimeoutError("slow"), ValueError("malformed JSON")])
 def test_layer2_model_trouble_skips_the_backup_key(e):
     p, b = Fake({"big": e}), Fake({"big": e})
     assert call(FailoverClient([("primary", p), ("backup", b)], ["small"])) == ("small", "primary", True)

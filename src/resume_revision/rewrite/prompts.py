@@ -11,6 +11,7 @@ Nothing time- or run-dependent may appear in R0/R1/R2/J0/J1, and JSON is always 
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 from ..grading.rubric import RUBRIC
@@ -174,3 +175,10 @@ def build_judge_prompt(facts: VerifiedFacts, pairs: list[dict]) -> str:
         f"FACTS (true somewhere in the resume, not necessarily for these bullets):\n<<<FACTS\n{_dump(facts.model_dump())}\nFACTS>>>\n\n"
         f"PAIRS TO CHECK:\n<<<PAIRS\n{_dump(pairs)}\nPAIRS>>>\n"
     )
+
+
+# Computed from the text itself, so nobody has to remember to raise a version number.
+PROMPT_VERSION = hashlib.sha256("\n".join([
+    build_rewrite_prompt([], VerifiedFacts(), None), build_rewrite_prompt([], VerifiedFacts(), "JD"),
+    build_retry_suffix({}), build_judge_prompt(VerifiedFacts(), []),
+]).encode()).hexdigest()[:8]

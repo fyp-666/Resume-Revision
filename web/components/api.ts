@@ -31,7 +31,7 @@ export type Analysis = { reader: Reader; grading: Grading; masked_pages: string[
 export type Violation = { layer: "A" | "B"; kind: string; span: string | null; detail: string; scope_type: string | null };
 export type Attempt = {
   n: number; rewritten: string | null; layer_a_passed: boolean; layer_b_passed: boolean | null;
-  violations: Violation[]; adopted: boolean;
+  violations: Violation[]; adopted: boolean; rewriter_used: string | null; judge_used: string | null;
 };
 export type Status = "accepted" | "accepted_after_retry" | "fallback_original" | "not_finished";
 export type BulletRewrite = {
@@ -39,7 +39,7 @@ export type BulletRewrite = {
   placeholders: { token: string; hint: string }[]; attempts: Attempt[];
 };
 export type RewriteReport = {
-  resume_id: string; rewriter_model: string; judge_model: string; completed: boolean;
+  resume_id: string; rewriter_model: string; judge_model: string; prompt_version: string; completed: boolean;
   failure: { failed_step: string; model: string | null; error: string; bullet_ids: string[]; hint: string } | null;
   bullets: BulletRewrite[]; skipped: string[];
   stats: Record<"to_rewrite" | "accepted" | "accepted_after_retry" | "fallback_original" | "not_finished"
@@ -50,6 +50,7 @@ export type Action = "accept" | "edit" | "reject";
 export type FeedbackRow = {
   received_at: string; mode: Mode; resume_id: string; bullet_id: string; user_action: Action;
   original_bullet: string; rewritten_bullet: string; edited_bullet: string | null; grader_scores: number[];
+  rewriter_model_used: string | null; prompt_version: string | null; rewrite_status: Status | null; // null in rows from before 2026-12-30
 };
 export type ServerStatus = {
   mode: Mode; instance: string; has_api_key: boolean; has_backup_key: boolean; has_openai_key: boolean; allow_fallback: boolean;

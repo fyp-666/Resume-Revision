@@ -161,7 +161,7 @@ function Workspace() {
         {swapped.length > 0 && <p className="info">有 {swapped.length} 次调用换成了备用：{[...new Set(swapped.map((c) => `${c.model} → ${c.model_used}`))].join("，")}</p>}
         {rewrite?.failure && <Problem>改写在“{rewrite.failure.failed_step}”这一步停下了，没跑完的条目保留原句。{rewrite.failure.error}</Problem>}
         {rewrite?.bullets.map((b) => (
-          <BulletCard key={b.bullet_id} rewrite={b} graded={graded.get(b.bullet_id)!} facts={facts} resumeId={reader.resume_id}
+          <BulletCard key={b.bullet_id} rewrite={b} graded={graded.get(b.bullet_id)!} facts={facts} resumeId={reader.resume_id} promptVersion={rewrite.prompt_version}
             decision={decisions[b.bullet_id]} onDecide={(d) => setWork((w) => w && { ...w, decisions: { ...w.decisions, [b.bullet_id]: d } })} />
         ))}
         {(strong.length > 0 || !rewrite) && <section className="strong"><h2>{rewrite ? "不用改的条目" : "全部条目"}</h2>

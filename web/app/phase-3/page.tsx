@@ -87,7 +87,7 @@ export default function Phase3() {
         </form>
         {gateError && <Problem>{gateError}</Problem>}
         {gate && <div className="replay" aria-live="polite"><Attempts onlyA bullet={{ attempts: [
-          { n: 1, rewritten, layer_a_passed: gate.passed, layer_b_passed: null, violations: gate.violations, adopted: false }] }} />
+          { n: 1, rewritten, layer_a_passed: gate.passed, layer_b_passed: null, violations: gate.violations, adopted: false, rewriter_used: null, judge_used: null }] }} />
           <p className="quiet">用时 {gate.duration_ms} 毫秒</p></div>}
       </TestSection>
     </>

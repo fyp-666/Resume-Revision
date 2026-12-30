@@ -7,8 +7,8 @@ import { Attempts, DiffPair, Marked, Problem } from "./ui";
 export type Decision = { action: Action; text: string };
 const DONE: Record<Action, string> = { accept: "已采用改写", edit: "已采用你改的版本", reject: "已保留原句" };
 
-export function BulletCard({ rewrite, graded, facts, resumeId, decision, onDecide }: {
-  rewrite: BulletRewrite; graded: GradedBullet; facts: Facts; resumeId: string;
+export function BulletCard({ rewrite, graded, facts, resumeId, promptVersion, decision, onDecide }: {
+  rewrite: BulletRewrite; graded: GradedBullet; facts: Facts; resumeId: string; promptVersion: string;
   decision?: Decision; onDecide: (d: Decision) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -19,11 +19,14 @@ export function BulletCard({ rewrite, graded, facts, resumeId, decision, onDecid
 
   async function send(action: Action, edited?: string) {
     setBusy(true); setError("");
+    const last = rewrite.attempts.at(-1); // the adopted attempt, or the last blocked one
     try {
       await post("/feedback", {
         resume_id: resumeId, bullet_id: rewrite.bullet_id, original_bullet: rewrite.original,
         rewritten_bullet: rewrite.final, user_action: action, grader_scores: graded.scores,
-        verified_fact_list: facts, ...(action === "edit" ? { edited_bullet: edited } : {}),
+        verified_fact_list: facts, grader_models_used: graded.votes.map((v) => v.model),
+        rewriter_model_used: last?.rewriter_used, judge_model_used: last?.judge_used ?? null,
+        prompt_version: promptVersion, rewrite_status: rewrite.status, ...(action === "edit" ? { edited_bullet: edited } : {}),
       });
       onDecide({ action, text: action === "accept" ? rewrite.final : action === "edit" ? edited! : rewrite.original });
       setDraft(null);

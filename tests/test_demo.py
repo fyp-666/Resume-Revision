@@ -39,7 +39,7 @@ def test_gate_on_typed_text(client):
 
 
 @pytest.mark.parametrize("name,tried", [
-    ("healthy", 1), ("bad_key", 2), ("quota", 3), ("overloaded", 3), ("gemini_down", 5), ("all_down", 5), ("no_fallback", 1)])
+    ("healthy", 1), ("bad_key", 2), ("quota", 2), ("overloaded", 3), ("gemini_down", 3), ("all_down", 3), ("no_fallback", 1)])
 def test_failover_scenarios(client, name, tried):
     r = client.post(f"/demo/phase4/failover/{name}").json()
     assert r["ok"], (r["expected"], r["actual"])
@@ -100,7 +100,9 @@ def test_recent_feedback_newest_first(client):
     for action in ("accept", "reject"):
         client.post("/feedback", json={
             "resume_id": "resume_0a0c662d34ff", "bullet_id": "b1", "original_bullet": "a", "rewritten_bullet": "b",
-            "user_action": action, "grader_scores": [1, 2], "verified_fact_list": {}})
+            "user_action": action, "grader_scores": [1, 2], "verified_fact_list": {},
+            "grader_models_used": ["g-a", "g-b"], "rewriter_model_used": "r", "judge_model_used": "j",
+            "prompt_version": "0123abcd", "rewrite_status": "accepted"})
     assert [r["user_action"] for r in client.get("/feedback").json()] == ["reject", "accept"]
     assert len(client.get("/feedback?limit=1").json()) == 1
 

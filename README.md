@@ -26,7 +26,7 @@ Open http://127.0.0.1:8000/docs to try `/health`, `/analyze`, `/rewrite` and `/f
 this computer. `/rewrite` takes the `grading` object returned by `/analyze`; feedback goes to `outputs/feedback.jsonl`.
 
 If a model is overloaded, too slow or out of quota, the next one in its backup list answers, and OpenAI when all of Gemini
-is down and `OPENAI_API_KEY` is set (see `.env.example`); every
+is down and `OPENAI_API_KEY` is set (see `.env.example`). The backup key is only used when the primary key is broken, never to get more quota. Every
 call records `model_used`, `key_slot` and `fallback_triggered`. Use `resume-revision --no-fallback <command>` for
 benchmarks: it stops at the first failure instead of mixing models.
 

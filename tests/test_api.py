@@ -30,7 +30,9 @@ def _upload(client, path, name="Jane_Doe.pdf", **data):
 def _event(**kw):
     return {"resume_id": "resume_0a0c662d34ff", "bullet_id": "b1", "original_bullet": "Helped build a tool",
             "rewritten_bullet": "Supported building a tool", "user_action": "accept", "grader_scores": [2, 1],
-            "verified_fact_list": {"tools": ["Python"], "metrics": [], "projects": []}, **kw}
+            "verified_fact_list": {"tools": ["Python"], "metrics": [], "projects": []}, "grader_models_used": ["g-a", "g-b"],
+            "rewriter_model_used": "r", "judge_model_used": "j", "prompt_version": "0123abcd",
+            "rewrite_status": "accepted", **kw}
 
 
 def test_health(client):
@@ -106,11 +108,21 @@ def test_feedback_is_appended_and_scrubbed(client, log_file):
     assert rows[1]["edited_bullet"] == "Built a tool, ask [EMAIL]"
     assert rows[1]["grader_scores"] == [2, 1] and rows[1]["verified_fact_list"]["tools"] == ["Python"]
     assert rows[1]["mode"] == "mock" and rows[1]["received_at"]
+    assert (rows[1]["rewriter_model_used"], rows[1]["prompt_version"], rows[1]["rewrite_status"]) == ("r", "0123abcd", "accepted")
+
+
+def test_rows_from_before_the_model_fields_can_still_be_read(client, log_file):
+    new = ("grader_models_used", "rewriter_model_used", "judge_model_used", "prompt_version", "rewrite_status")
+    old = {k: v for k, v in _event().items() if k not in new} | {"received_at": "2026-12-29T22:56:30+00:00", "mode": "real"}
+    log_file.write_text(json.dumps(old) + "\n", encoding="utf-8")
+    assert client.post("/feedback", json=_event()).status_code == 201
+    rows = client.get("/feedback").json()
+    assert [r["rewriter_model_used"] for r in rows] == ["r", None]
 
 
 @pytest.mark.parametrize("bad", [
     {"user_action": "edit"}, {"edited_bullet": "x"}, {"user_action": "like"},
-    {"resume_id": "Jane Doe"}, {"email": "jane@example.com"},
+    {"resume_id": "Jane Doe"}, {"email": "jane@example.com"}, {"rewriter_model_used": None}, {"prompt_version": ""},
 ])
 def test_feedback_rejects_incomplete_or_extra_fields(client, log_file, bad):
     assert client.post("/feedback", json=_event(**bad)).status_code == 422

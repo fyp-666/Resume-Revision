@@ -151,9 +151,9 @@ class FailoverClient:
     """Tries (model, key) pairs in order: primary, Layer 1 = same model on the backup key, Layer 2 = backup models,
     Layer 3 = `last_resort`, (model, key slot, client) of another provider.
 
-    What is skipped depends on the error: a bad key rules out that key, 429 rules out that model on that key,
-    anything else (overload, timeout, retired model, malformed JSON) rules out the model, since the other key
-    would hit the same problem. Failures are remembered, so make one instance per role and per request: the
+    What is skipped depends on the error: a bad key rules out that key, anything else (429, overload, timeout,
+    retired model, malformed JSON) rules out the model on every key. The backup key is only for a broken primary
+    key: quota is counted per project, and using another project's key to get around a limit is against Google's terms. Failures are remembered, so make one instance per role and per request: the
     second call of a request then goes straight to what worked, and the next request tries the primary again.
 
     Free-tier "high demand" errors (500/503) come back in ~2 s and are often gone on the next attempt, so a
@@ -166,14 +166,11 @@ class FailoverClient:
         self.last_resort = last_resort
         self._bad_keys: set[str] = set()
         self._bad_models: set[str] = set()
-        self._no_quota: set[tuple[str, str]] = set()
 
     def _rule_out(self, model: str, slot: str, e: Exception) -> None:
         code = getattr(e, "code", None)
         if code in (401, 403) or "api key" in str(e).lower():
             self._bad_keys.add(slot)
-        elif code == 429:
-            self._no_quota.add((model, slot))
         else:
             self._bad_models.add(model)
 
@@ -196,9 +193,7 @@ class FailoverClient:
                 time.sleep(RETRY_DELAYS_S[0])
                 self._bad_models -= busy
             for m, slot, client in chain:
-                if self.allow_fallback and (
-                    slot in self._bad_keys or m in self._bad_models or (m, slot) in self._no_quota
-                ):
+                if self.allow_fallback and (slot in self._bad_keys or m in self._bad_models):
                     continue
                 u: list[Usage] = []
                 t0 = time.perf_counter()

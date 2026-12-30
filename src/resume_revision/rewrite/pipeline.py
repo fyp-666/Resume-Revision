@@ -31,7 +31,7 @@ from ..schemas import (
     Violation,
 )
 from .fact_gate import check_rewrite
-from .prompts import build_judge_prompt, build_retry_suffix, build_rewrite_prompt
+from .prompts import PROMPT_VERSION, build_judge_prompt, build_retry_suffix, build_rewrite_prompt
 
 log = logging.getLogger(__name__)
 MAX_CALLS = 4
@@ -107,6 +107,11 @@ class _Runner:
             raise _StepFailed(purpose, role.model, err, ids)
         return resp
 
+    @property
+    def last_model(self) -> str:
+        """The model that really answered the latest call (a backup may have stepped in)."""
+        return self.calls[-1].model_used or self.calls[-1].model
+
 
 def rewrite_resume(report: GradingReport, rewriter: ModelRole, judge: ModelRole, jd: str | None = None
                    ) -> RewriteReport:
@@ -123,11 +128,12 @@ def rewrite_resume(report: GradingReport, rewriter: ModelRole, judge: ModelRole,
     def gate(n: int, items: dict[str, str], ids: list[str]) -> list[str]:
         """Layer A on this round's outputs; returns ids that passed A (to be judged)."""
         passed = []
+        wrote = run.last_model
         for bid in ids:
             st = states[bid]
             text = items.get(bid)
             if text is None:
-                st.attempts.append(Attempt(n=n, rewritten=None, layer_a_passed=False, violations=[Violation(
+                st.attempts.append(Attempt(n=n, rewritten=None, layer_a_passed=False, rewriter_used=wrote, violations=[Violation(
                     layer="A", kind="missing_output",
                     detail="No rewrite was returned for this bullet_id. Return exactly one item for it.")]))
                 continue
@@ -136,7 +142,8 @@ def rewrite_resume(report: GradingReport, rewriter: ModelRole, judge: ModelRole,
             except Exception as e:  # noqa: BLE001
                 raise _StepFailed("layer_a", None, f"{type(e).__name__}: {e} (bullet {bid})",
                                   [b for b, s in states.items() if s.status is None]) from e
-            st.attempts.append(Attempt(n=n, rewritten=text, layer_a_passed=res.passed, violations=res.violations))
+            st.attempts.append(Attempt(n=n, rewritten=text, layer_a_passed=res.passed, violations=res.violations,
+                                       rewriter_used=wrote))
             if res.passed:
                 st.placeholders = res.placeholders
                 passed.append(bid)
@@ -156,6 +163,7 @@ def rewrite_resume(report: GradingReport, rewriter: ModelRole, judge: ModelRole,
         for b in ids:
             att, v = states[b].attempts[-1], verdicts[b]
             att.layer_b_passed = v.verdict == "pass"
+            att.judge_used = run.last_model
             if not att.layer_b_passed:
                 issues = v.issues or []
                 att.violations = [Violation(
@@ -223,6 +231,6 @@ def rewrite_resume(report: GradingReport, rewriter: ModelRole, judge: ModelRole,
     )
     return RewriteReport(
         resume_id=report.resume_id, rewriter_model=rewriter.model, judge_model=judge.model,
-        jd_provided=bool(jd), completed=failure is None, failure=failure, bullets=bullets,
+        prompt_version=PROMPT_VERSION, jd_provided=bool(jd), completed=failure is None, failure=failure, bullets=bullets,
         skipped=skipped, stats=stats, calls=run.calls,
     )
