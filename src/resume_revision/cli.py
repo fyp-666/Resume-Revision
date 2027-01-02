@@ -4,13 +4,14 @@
     uv run resume-revision grade outputs/p1.json [--jd jd.txt] [--mock] [-o outputs/p2.json]
     uv run resume-revision run   samples/sample_resume.pdf [--jd jd.txt] [--vision] [--mock] [--rewrite]
     uv run resume-revision rewrite outputs/p2.json [--jd jd.txt] [--mock [--plant SCENARIO]] [-o outputs/p3.json]
-    uv run resume-revision serve [--mock] [--port 8000]
+    uv run resume-revision serve [--mock] [--port 8000] [--public]
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -143,6 +144,8 @@ def main(argv: list[str] | None = None) -> int:
     p_srv = sub.add_parser("serve", help="Phase 4A: REST API on this computer only (docs at /docs)")
     p_srv.add_argument("--mock", action="store_true", help="offline mock models (no API key, no quota)")
     p_srv.add_argument("--port", type=int, default=8000)
+    p_srv.add_argument("--public", action="store_true",
+                       help="for hosting: reachable from outside; reads PORT, ACCESS_CODE and WEB_ORIGIN from the environment")
 
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -154,7 +157,14 @@ def main(argv: list[str] | None = None) -> int:
 
         from .api import create_app
 
-        uvicorn.run(create_app(mock=args.mock, allow_fallback=not args.no_fallback), host="127.0.0.1", port=args.port)
+        host, port, extra = "127.0.0.1", args.port, {}
+        if args.public:
+            code = os.getenv("ACCESS_CODE", "").strip()
+            if len(code) < 8:  # without it anyone could use up the model quota
+                ap.error("--public needs ACCESS_CODE with at least 8 characters")
+            host, port = "0.0.0.0", int(os.getenv("PORT") or args.port)
+            extra = {"access_code": code, "web_origin": os.getenv("WEB_ORIGIN", "").strip()}
+        uvicorn.run(create_app(mock=args.mock, allow_fallback=not args.no_fallback, **extra), host=host, port=port)
         return 0
     settings = load_settings()
 

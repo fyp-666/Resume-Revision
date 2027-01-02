@@ -127,3 +127,27 @@ def test_rows_from_before_the_model_fields_can_still_be_read(client, log_file):
 def test_feedback_rejects_incomplete_or_extra_fields(client, log_file, bad):
     assert client.post("/feedback", json=_event(**bad)).status_code == 422
     assert not log_file.exists()
+
+
+def test_public_server_needs_the_access_code(samples, log_file):
+    page = "https://demo.vercel.app"
+    c = TestClient(api.create_app(mock=True, feedback_path=log_file, access_code="p@ss 口令123", web_origin=page + "/"))
+    for path in ("/health", "/demo/status", "/demo/phase4/masking/nope"):
+        assert c.get(path).status_code != 401
+    for method, path in [("GET", "/access"), ("GET", "/feedback"), ("POST", "/feedback"), ("POST", "/analyze"),
+                         ("POST", "/rewrite"), ("POST", "/demo/phase4/live"), ("GET", "/health/../feedback")]:
+        r = c.request(method, path, headers={"Origin": page, "X-Access-Code": "wrong"})
+        assert r.status_code == 401 and r.headers["access-control-allow-origin"] == page
+    c.headers["X-Access-Code"] = "p%40ss%20%E5%8F%A3%E4%BB%A4123"
+    assert c.get("/access").status_code == 204
+    assert _upload(c, samples / "sample_resume.pdf").status_code == 200
+    assert c.post("/rewrite", content=b"x" * (api.MAX_PDF_BYTES + 200_001)).status_code == 413
+    assert "access-control-allow-origin" not in c.get("/health", headers={"Origin": "https://evil.example"}).headers
+
+
+def test_public_serve_refuses_to_start_without_a_code(monkeypatch):
+    from resume_revision.cli import main
+
+    monkeypatch.setenv("ACCESS_CODE", "short")
+    with pytest.raises(SystemExit):
+        main(["serve", "--public"])

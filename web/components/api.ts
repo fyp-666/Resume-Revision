@@ -3,6 +3,10 @@
 
 export const API = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 
+/** Set at build time on the hosting platform; the page then talks about a server instead of "this computer". */
+export const HOSTED = !!process.env.NEXT_PUBLIC_API_URL;
+export const UNREACHABLE = HOSTED ? "连不上服务器。它闲置后会休眠，请等一分钟左右再试。" : "连不上后端。请确认启动窗口还开着，然后重试。";
+
 export type Mode = "mock" | "real";
 export type Facts = { tools: string[]; metrics: string[]; projects: string[] };
 export type RubricKey = "action_verb" | "quantified" | "specific_detail" | "clear_impact" | "concise";
@@ -53,7 +57,7 @@ export type FeedbackRow = {
   rewriter_model_used: string | null; prompt_version: string | null; rewrite_status: Status | null; // null in rows from before 2026-12-30
 };
 export type ServerStatus = {
-  mode: Mode; instance: string; has_api_key: boolean; has_backup_key: boolean; has_openai_key: boolean; allow_fallback: boolean;
+  mode: Mode; instance: string; has_api_key: boolean; has_backup_key: boolean; has_openai_key: boolean; allow_fallback: boolean; public: boolean;
   chains: { role: string; models: string[] }[];
 };
 export type Phase3Result = {
@@ -79,12 +83,23 @@ export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+const CODE_KEY = "access-code";
+export const saveCode = (code: string) => sessionStorage.setItem(CODE_KEY, code);
+
+/** fetch() against the backend, with the access code when one was entered. */
+export function request(path: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  const code = sessionStorage.getItem(CODE_KEY);
+  if (code) headers.set("X-Access-Code", encodeURIComponent(code));
+  return fetch(API + path, { ...init, headers });
+}
+
 export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(API + path, init);
+    res = await request(path, init);
   } catch {
-    throw new ApiError(0, "连不上后端。请确认启动窗口还开着，然后重试。");
+    throw new ApiError(0, UNREACHABLE);
   }
   const body = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(res.status, explain(res.status, body?.detail));
@@ -96,13 +111,14 @@ export const post = <T,>(path: string, body?: unknown) =>
 
 function explain(status: number, detail: unknown): string {
   const raw = typeof detail === "string" ? detail : "";
+  if (status === 401) return "需要先在页面顶部输入访问口令。";
   if (status === 413) return "PDF 超过 10 MB，请压缩后再传。";
   if (status === 415) return "这个文件不是 PDF。";
   if (raw.includes("no usable text layer")) return "这份 PDF 里没有可选中的文字，像是扫描件或图片。招聘系统也读不到它，请换成可以复制文字的 PDF。";
   if (raw.includes("no bullet points")) return "没有找到经历条目。目前只认带项目符号的经历、项目和活动部分。";
   if (raw.includes("could not be read")) return "这份 PDF 打不开，可能已损坏或有密码。";
-  if (raw.includes("live test needs")) return `.env 里还缺：${raw.match(/[A-Z_]{6,}/g)?.join("、") ?? "API key"}。`;
-  if (raw.includes("GEMINI_API_KEY")) return "还没有设置 GEMINI_API_KEY。请在 .env 里填好，或改用模拟模式启动。";
+  if (raw.includes("live test needs")) return `${HOSTED ? "服务器上" : ".env 里"}还缺：${raw.match(/[A-Z_]{6,}/g)?.join("、") ?? "API key"}。`;
+  if (raw.includes("GEMINI_API_KEY")) return HOSTED ? "服务器上还没有设置 GEMINI_API_KEY。" : "还没有设置 GEMINI_API_KEY。请在 .env 里填好，或改用模拟模式启动。";
   if (raw.includes("make_samples.py")) return "样例 PDF 还没生成。请在项目文件夹运行：uv run python samples/make_samples.py";
   if (status === 503) return `模型都没有回应，可以稍后重试。${raw ? `（${raw}）` : ""}`;
   return raw || `请求没有成功（${status}）。`;

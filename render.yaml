@@ -1,0 +1,23 @@
+# Backend on Render (free plan). The web page is deployed from web/ on Vercel, with NEXT_PUBLIC_API_URL = this service's URL.
+# Free plan: sleeps after 15 minutes without requests, and loses local files (outputs/feedback.jsonl) every time it does.
+services:
+  - type: web
+    name: resume-revision-api
+    runtime: python
+    plan: free
+    region: oregon
+    buildCommand: uv sync --locked --no-dev && uv run --no-sync python samples/make_samples.py
+    startCommand: uv run --no-sync resume-revision serve --public
+    healthCheckPath: /health
+    buildFilter:
+      ignoredPaths: ["web/**", "tests/**", "*.md"]
+    envVars:
+      - key: UV_VERSION
+        value: 0.10.6
+      # Render asks for these once, when the service is created. Never write a value here.
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ACCESS_CODE # at least 8 characters; without it the server refuses to start
+        sync: false
+      - key: WEB_ORIGIN # the Vercel address, e.g. https://example.vercel.app; the only page allowed to call this server
+        sync: false

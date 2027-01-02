@@ -67,6 +67,7 @@ class StatusResponse(BaseModel):
     has_backup_key: bool
     has_openai_key: bool
     allow_fallback: bool
+    public: bool = Field(description="Deployed: the page must ask for the access code")
     chains: list[RoleChain]
 
 
@@ -350,7 +351,7 @@ def run_masking(name: SampleName) -> MaskingResult:
 
 # --- router ------------------------------------------------------------------------------------------------
 
-def demo_router(mode: Literal["mock", "real"], allow_fallback: bool, pdf_lock) -> APIRouter:
+def demo_router(mode: Literal["mock", "real"], allow_fallback: bool, pdf_lock, public: bool = False) -> APIRouter:
     r = APIRouter(prefix="/demo", tags=["demo"])
     instance = uuid.uuid4().hex[:8]
 
@@ -368,8 +369,7 @@ def demo_router(mode: Literal["mock", "real"], allow_fallback: bool, pdf_lock) -
         ]
         return StatusResponse(mode=mode, instance=instance, has_api_key=s.has_api_key,
                               has_backup_key=bool(os.getenv("GEMINI_API_KEY_BACKUP")), has_openai_key=openai_key,
-                              allow_fallback=allow_fallback,
-                              chains=chains)
+                              allow_fallback=allow_fallback, public=public, chains=chains)
 
     @r.get("/sample/{name}")
     def sample(name: SampleName) -> FileResponse:

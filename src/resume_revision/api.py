@@ -5,6 +5,7 @@
     POST /rewrite   the `grading` object returned by /analyze (+ optional JD) → Phase 3 report
     POST /feedback  one Accept / Edit / Reject event → append-only log
     GET  /feedback  the latest rows of that log
+    GET  /access    public server only: is the access code right
     /demo/*         scripted tests for the web page, see demo.py
 
 Nothing is kept between calls: the caller holds the /analyze response and sends `grading` back to /rewrite,
@@ -17,16 +18,19 @@ freeze the server and `run_panel`'s own `asyncio.run()` keeps working.
 from __future__ import annotations
 
 import logging
+import secrets
 import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import unquote
 
 import pymupdf
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .config import load_settings
@@ -41,6 +45,8 @@ log = logging.getLogger(__name__)
 MAX_PDF_BYTES = 10 * 1024 * 1024
 MAX_JD_CHARS = 20_000
 WEB_ORIGINS = ["http://127.0.0.1:3000", "http://localhost:3000"]  # the local web page, nobody else
+# What a public server answers without the access code: nothing here calls a model or shows anyone's resume.
+OPEN_PATHS = ("/health", "/demo/status", "/demo/sample/", "/demo/phase3/", "/demo/phase4/failover/", "/demo/phase4/masking/")
 _PDF_LOCK = threading.Lock()  # PyMuPDF is not thread-safe: read one PDF at a time
 _LOG_LOCK = threading.Lock()
 
@@ -165,18 +171,37 @@ def _read_upload(data: bytes, vision=None) -> tuple[ReaderReport, list[str]]:
 
 
 def create_app(*, mock: bool = False, allow_fallback: bool = True,
-               feedback_path: str | Path = "outputs/feedback.jsonl") -> FastAPI:
+               feedback_path: str | Path = "outputs/feedback.jsonl",
+               access_code: str | None = None, web_origin: str = "") -> FastAPI:
+    """`access_code` makes this a public server: `web_origin` is then the only page allowed to call it."""
     app = FastAPI(title="Resume Revision API", version="0.4.0")
     mode = "mock" if mock else "real"
     feedback_file = Path(feedback_path)
-    app.add_middleware(CORSMiddleware, allow_origins=WEB_ORIGINS, allow_methods=["GET", "POST"], allow_headers=["*"])
-    # A website cannot reach this server by pointing its own domain name at 127.0.0.1.
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
-    app.include_router(demo_router(mode, allow_fallback, _PDF_LOCK))
+    public = access_code is not None
+    if public:
+        @app.middleware("http")
+        async def guard(request, call_next):  # runs before the body is read, so a refused upload costs nothing
+            sent = unquote(request.headers.get("x-access-code", ""))
+            if not (request.url.path.startswith(OPEN_PATHS) or secrets.compare_digest(sent.encode(), access_code.encode())):
+                return JSONResponse({"detail": "access code required"}, 401)
+            if int(request.headers.get("content-length") or 0) > MAX_PDF_BYTES + 200_000:  # PDF + JD + form overhead
+                return JSONResponse({"detail": "request too large"}, 413)
+            return await call_next(request)
+    # Added after the guard, so it wraps it: the page can also read a 401.
+    app.add_middleware(CORSMiddleware, allow_origins=[web_origin.rstrip("/")] if public else WEB_ORIGINS,
+                       allow_methods=["GET", "POST"], allow_headers=["*"])
+    if not public:
+        # A website cannot reach this server by pointing its own domain name at 127.0.0.1.
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+    app.include_router(demo_router(mode, allow_fallback, _PDF_LOCK, public))
 
     @app.get("/health")
     def health() -> HealthResponse:
         return HealthResponse(mode=mode)
+
+    @app.get("/access", status_code=204)
+    def access() -> None:
+        """The guard has already checked the code."""
 
     @app.post("/analyze")
     def analyze(

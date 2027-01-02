@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { API, call, post, STATUS_TEXT, type FailoverResult, type FeedbackRow, type LiveResult, type MaskingResult } from "@/components/api";
+import { call, HOSTED, post, request, STATUS_TEXT, type FailoverResult, type FeedbackRow, type LiveResult, type MaskingResult } from "@/components/api";
 import { useSession } from "@/components/session";
 import { TestIntro, TestSection } from "@/components/test-page";
 import { Problem, RedactionList, Verdict } from "@/components/ui";
@@ -97,7 +97,7 @@ const LIVE = [
 ] as const;
 
 function Live() {
-  const { status } = useSession();
+  const { status, allowed } = useSession();
   const [results, setResults] = useState<Record<string, LiveResult>>({});
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -112,11 +112,11 @@ function Live() {
   const gemini = !!status?.has_api_key && status.has_backup_key;
   return (
     <TestSection title="用真实 key 切换" how={<><p>这里会真的请求 Gemini 和 OpenAI，每次用一点额度，模拟模式下也一样。</p>
-      <p>“弄坏”只是在这次请求里换成一个无效的 key，<code>.env</code> 不会改，key 的内容也不会显示。</p>
+      <p>“弄坏”只是在这次请求里换成一个无效的 key，{HOSTED ? "服务器的设置" : <><code>.env</code> </>}不会改，key 的内容也不会显示。</p>
       <p>第 2 层（换 Gemini 备用模型）要遇到过载或额度用完才会触发，没法用弄坏 key 演示，看上面的模拟案例。</p></>}>
-      <div className="row">{LIVE.map(([id, label]) => <button key={id} disabled={!!busy || !gemini || (id === "gemini_down" && !status?.has_openai_key)} onClick={() => void run(id)}>{label}</button>)}
+      <div className="row">{LIVE.map(([id, label]) => <button key={id} disabled={!!busy || !allowed || !gemini || (id === "gemini_down" && !status?.has_openai_key)} onClick={() => void run(id)}>{label}</button>)}
         {busy && <span className="quiet">正在请求模型…</span>}</div>
-      {status && !gemini && <p className="info">需要在 .env 里同时填好 Gemini 的主 key 和备用 key，再重启后端。</p>}
+      {status && !gemini && <p className="info">{HOSTED ? "服务器上没有同时设置 Gemini 的主 key 和备用 key，所以这里用不了。" : "需要在 .env 里同时填好 Gemini 的主 key 和备用 key，再重启后端。"}</p>}
       {status && !status.has_openai_key && <p className="info">没有设置 OPENAI_API_KEY，所以没有第 3 层。</p>}
       {error && <Problem>{error}</Problem>}
       {LIVE.filter(([id]) => results[id]).map(([id, label, expect]) => { const r = results[id]; return <div key={id} className="replay" aria-live="polite">
@@ -134,19 +134,20 @@ function Live() {
 }
 
 function ApiChecks() {
+  const { allowed } = useSession();
   const [got, setGot] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
   async function run() {
     setBusy(true); setGot({});
     for (const [name, path, init] of API_CHECKS) {
-      const code = await fetch(API + path, init).then((r) => r.status, () => 0);
+      const code = await request(path, init).then((r) => r.status, () => 0);
       setGot((g) => ({ ...g, [name]: code }));
     }
     setBusy(false);
   }
   return (
     <TestSection title="接口会不会乱收数据" how={<><p>浏览器直接请求正在运行的后端，对比返回的状态码。坏请求应该被拒绝，而且不会用到模型，也不会写入反馈。</p>
-      <button className="primary" disabled={busy} onClick={() => void run()}>{busy ? "正在检查…" : "检查接口"}</button></>}>
+      <button className="primary" disabled={busy || !allowed} onClick={() => void run()}>{busy ? "正在检查…" : "检查接口"}</button></>}>
       <table className="checks"><thead><tr><th>情况</th><th>接口</th><th>预期</th><th>实际</th><th>结果</th></tr></thead>
         <tbody>{API_CHECKS.map(([name, path, , want]) => <tr key={name}><td>{name}</td><td><code>{path}</code></td><td className="num">{want}</td>
           <td className="num">{got[name] === undefined ? "" : got[name] || "连不上"}</td><td><Verdict ok={got[name] === undefined ? undefined : got[name] === want} /></td></tr>)}</tbody></table>
@@ -177,18 +178,18 @@ function Masking() {
 }
 
 function Feedback() {
-  const { status, work } = useSession();
+  const { status, work, allowed } = useSession();
   const [rows, setRows] = useState<FeedbackRow[] | null>(null);
   const [error, setError] = useState("");
   const load = useCallback(async () => {
     setError("");
     try { setRows(await call<FeedbackRow[]>("/feedback?limit=8")); } catch (e) { setError((e as Error).message); }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (allowed) void load(); }, [load, allowed]);
   return (
-    <TestSection title="反馈有没有存下来" how={<><p>先到“改简历”里点采用、改一下或保留原句，再回来看最新一行。记录存在本机的 <code>outputs/feedback.jsonl</code>。</p>
+    <TestSection title="反馈有没有存下来" how={<><p>先到“改简历”里点采用、改一下或保留原句，再回来看最新一行。{HOSTED ? "记录只是暂存在服务器上，服务器休眠、重启或更新后会清空。" : <>记录存在本机的 <code>outputs/feedback.jsonl</code>。</>}</p>
       <p>每行也记下实际用的模型、prompt 版本和是否重试过，以后才分得清效果为什么变了。prompt 改一个字，版本号就会变。</p>
-      <p>想看打码，可以在“改一下”里写一个假邮箱，存下来应该是 <code>[EMAIL]</code>。</p><button className="primary" onClick={() => void load()}>刷新</button></>}>
+      <p>想看打码，可以在“改一下”里写一个假邮箱，存下来应该是 <code>[EMAIL]</code>。</p><button className="primary" disabled={!allowed} onClick={() => void load()}>刷新</button></>}>
       {error && <Problem>{error}</Problem>}
       {rows && (rows.length ? <table className="checks"><thead><tr><th>时间</th><th>选择</th><th>最终文字</th><th>评分</th><th>改写模型</th><th>检查结果</th><th>Prompt 版本</th><th>来源</th></tr></thead>
         <tbody>{rows.map((r, i) => <tr key={i}><td className="num">{new Date(r.received_at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</td>
@@ -197,7 +198,7 @@ function Feedback() {
           <td><code>{r.rewriter_model_used ?? "未记录"}</code></td><td>{r.rewrite_status ? STATUS_TEXT[r.rewrite_status] : "未记录"}</td><td><code>{r.prompt_version ?? "未记录"}</code></td><td>{r.mode === "mock" ? "模拟" : "真实"}</td></tr>)}</tbody></table>
         : <p className="quiet">还没有反馈。</p>)}
       <div className="restart"><h3>后端重启后还能继续吗</h3>
-        <p>分析完一份简历后，关掉后端窗口再启动，然后回到“改简历”点“重新改写”。评分数据存在浏览器里，所以不用重新上传。</p>
+        <p>{HOSTED ? "分析完一份简历后，等服务器休眠再唤醒，然后回到“改简历”点“重新改写”。" : "分析完一份简历后，关掉后端窗口再启动，然后回到“改简历”点“重新改写”。"}评分数据存在浏览器里，所以不用重新上传。</p>
         <p className="quiet">{!work ? "还没有分析过简历。" : !status || work.instance === status.instance ? `后端编号 ${work.instance ?? "未知"}，分析之后没有重启过。`
           : `分析时的后端编号是 ${work.instance}，现在是 ${status.instance}，已经重启过，数据还在。`}</p></div>
     </TestSection>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type DragEvent } from "react";
-import { API, call, post, RUBRIC_TEXT, type Analysis, type RewriteReport, type RubricKey } from "@/components/api";
+import { call, HOSTED, post, request, RUBRIC_TEXT, type Analysis, type RewriteReport, type RubricKey, UNREACHABLE } from "@/components/api";
 import { BulletCard } from "@/components/bullet-card";
 import { useSession } from "@/components/session";
 import { Problem, RedactionList } from "@/components/ui";
@@ -15,7 +15,7 @@ export default function Home() {
 }
 
 function Intake() {
-  const { status, refresh, setWork } = useSession();
+  const { status, offline, allowed, refresh, setWork } = useSession();
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [jd, setJd] = useState("");
@@ -44,11 +44,11 @@ function Intake() {
   async function sample(name: string) {
     setError("");
     try {
-      const res = await fetch(`${API}/demo/sample/${name}`);
+      const res = await request(`/demo/sample/${name}`);
       if (!res.ok) throw new Error("样例 PDF 还没生成。请在项目文件夹运行：uv run python samples/make_samples.py");
       const f = new File([await res.blob()], `${name}.pdf`, { type: "application/pdf" });
       setFile(f); await run(f);
-    } catch (e) { setError(e instanceof TypeError ? "连不上后端。请确认启动窗口还开着，然后重试。" : (e as Error).message); }
+    } catch (e) { setError(e instanceof TypeError ? UNREACHABLE : (e as Error).message); }
   }
   function drop(e: DragEvent) {
     e.preventDefault(); setOver(false);
@@ -56,6 +56,7 @@ function Intake() {
     if (f) { setFile(f); setError(""); }
   }
   const busy = step !== "";
+  const blocked = HOSTED && (!allowed || offline); // the strip on top says why
 
   return (
     <div className="intake">
@@ -80,11 +81,11 @@ function Intake() {
         </label>
         <label className="tick"><input type="checkbox" checked={vision} disabled={busy} onChange={(e) => setVision(e.target.checked)} />
           <span>同时检查版式<small>把遮住个人信息的页面图片发给模型看</small></span></label>
-        <button className="primary big" disabled={!file || busy}>{step === "analyze" ? "正在打码和评分…" : step === "rewrite" ? "正在改写和检查…" : "开始"}</button>
-        {status?.mode === "real" && <p className="quiet">现在用的是真实模型。姓名、联系方式会先在本机打码，再把文字发给 Gemini。{status.has_openai_key && "Gemini 全部不可用时，会改发给 OpenAI。"}</p>}
+        <button className="primary big" disabled={!file || busy || blocked}>{step === "analyze" ? "正在打码和评分…" : step === "rewrite" ? "正在改写和检查…" : "开始"}</button>
+        {status?.mode === "real" && <p className="quiet">现在用的是真实模型。{HOSTED ? "简历会先传到服务器，打码姓名和联系方式后，再把文字发给 Gemini。服务器不保存简历文件。" : "姓名、联系方式会先在本机打码，再把文字发给 Gemini。"}{status.has_openai_key && "Gemini 全部不可用时，会改发给 OpenAI。"}</p>}
         {error && <Problem>{error}</Problem>}
         <div className="samples"><span>没有合适的简历？用虚构样例：</span>
-          {SAMPLES.map(([id, label]) => <button type="button" key={id} disabled={busy} onClick={() => void sample(id)}>{label}</button>)}</div>
+          {SAMPLES.map(([id, label]) => <button type="button" key={id} disabled={busy || blocked} onClick={() => void sample(id)}>{label}</button>)}</div>
       </form>
     </div>
   );
