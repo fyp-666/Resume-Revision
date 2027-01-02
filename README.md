@@ -1,6 +1,7 @@
 # Resume Revision & Mock Deep Dive
 
-Stage 1 pipeline, Phase 1 (PDF reader + PII scrub) and Phase 2 (2-model grading panel + verified facts).
+Resume reviser (Phases 1–4): reads a PDF and masks personal details, grades each bullet with two models, rewrites the
+weak ones behind a two-layer fact check, and shows the result on a web page, locally or hosted.
 Design notes: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Quick start (Windows PowerShell / macOS / Linux)
@@ -16,7 +17,7 @@ uv run resume-revision grade outputs/p1.json --jd samples/sample_jd.txt -o outpu
 uv run resume-revision run   samples/two_column.pdf --vision
 ```
 
-## Local API (Phase 4A, in progress)
+## Local API (Phase 4A)
 
 ```bash
 uv run resume-revision serve --mock       # offline mock models; drop --mock to use Gemini
@@ -44,6 +45,16 @@ The exception is the live switch on the Phase 4 page: it calls Gemini and OpenAI
 
 First-time setup: Node.js 20.9 or newer, either installed or unpacked to `.tools/node`, then `npm install` in `web/`.
 After changing code in `web/`, run `npm run build` there, or use `npm run dev`.
+
+## Deployment
+
+1. **Backend on Render** (free plan): New > Blueprint, pick this repository. `render.yaml` holds the settings; Render asks for
+   `GEMINI_API_KEY`, `ACCESS_CODE` (at least 8 characters, better long and random) and `WEB_ORIGIN` (the page's URL from step 2).
+2. **Page on Vercel**: import this repository, set Root Directory to `web` and `NEXT_PUBLIC_API_URL` to the Render URL.
+3. Set `WEB_ORIGIN` on Render to the Vercel URL, without a trailing slash, and redeploy.
+
+Visitors need the access code for anything that calls a real model or shows feedback; the simulated tests are open. The free
+backend sleeps when idle, takes up to about a minute to wake, and loses saved feedback each time.
 
 Outputs are named by an anonymous `resume_id` (hash of the PDF), never by the PDF's file name; the terminal log shows which file maps to which ID.
 `.env` and `outputs/` are git-ignored. Never commit a real resume or an API key.
